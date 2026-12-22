@@ -1,0 +1,346 @@
+package io.github.andrexagris.rotas.nucleo
+
+import kotlin.random.Random
+
+/** Um carro no resultado: número (1, 2…), paradas em ordem (índices 0..n-1) e distância em metros. */
+data class RotaCarro(val carro: Int, val paradas: List<Int>, val metros: Double)
+
+data class Solucao(val rotas: List<RotaCarro>, val metros: Double)
+
+data class Resultado(val solucoes: List<Solucao>, val exato: Boolean)
+
+/**
+ * O problema: n paradas, cada uma com quantas pessoas descem, k carros iguais com a mesma lotação, partindo
+ * todos do ponto 0 e sem voltar. Objetivo: menor distância total somada.
+ *
+ * @param d matriz (n+1)×(n+1): índice 0 = partida, i+1 = parada i.
+ * @param pessoas pessoas de cada parada.
+ * @param travas 0 = livre; c (1..k) = a parada tem que ir no carro c.
+ */
+class Problema(val d: Array<DoubleArray>, val pessoas: IntArray, val carros: Int, val lotacao: Int, val travas: IntArray = IntArray(pessoas.size)) {
+    val n get() = pessoas.size
+}
+
+class ProblemaInvalido(mensagem: String) : Exception(mensagem)
+
+object Otimizador {
+    const val LIMITE_EXATO = 15
+    const val LIMITE_PARADAS = 40
+    private const val INF = Float.POSITIVE_INFINITY
+
+    fun validar(p: Problema) {
+        val n = p.n
+        if (n == 0) throw ProblemaInvalido("Adicione pelo menos uma parada.")
+        if (n > LIMITE_PARADAS) throw ProblemaInvalido("São no máximo $LIMITE_PARADAS paradas.")
+        if (p.carros < 1) throw ProblemaInvalido("Escolha pelo menos um carro.")
+        if (p.carros > n) throw ProblemaInvalido("Há mais carros (${p.carros}) do que paradas ($n). Cada carro precisa de pelo menos uma parada.")
+        val maisCheia = p.pessoas.indices.firstOrNull { p.pessoas[it] > p.lotacao }
+        if (maisCheia != null) throw ProblemaInvalido("A parada ${maisCheia + 1} tem ${p.pessoas[maisCheia]} pessoas, mais do que cabe num carro (${p.lotacao}).")
+        if (p.pessoas.sum() > p.carros.toLong() * p.lotacao) {
+            throw ProblemaInvalido("São ${p.pessoas.sum()} pessoas e só cabem ${p.carros * p.lotacao} em ${p.carros} ${if (p.carros == 1) "carro" else "carros"}.")
+        }
+        for (c in 1..p.carros) {
+            val soma = p.pessoas.indices.filter { p.travas[it] == c }.sumOf { p.pessoas[it] }
+            if (soma > p.lotacao) throw ProblemaInvalido("As paradas travadas no carro $c somam $soma pessoas, mais do que a lotação (${p.lotacao}).")
+        }
+        if (p.travas.any { it > p.carros }) throw ProblemaInvalido("Há parada travada num carro que não existe mais. Destrave ou aumente o número de carros.")
+        for (i in 0..n) for (j in 0..n) if (p.d[i][j].isInfinite()) throw ProblemaInvalido("Não há caminho de carro entre dois pontos. Ajuste o pino da parada.")
+    }
+
+    fun resolver(p: Problema, semente: Long = 1): Resultado {
+        validar(p)
+        return if (p.n <= LIMITE_EXATO) Resultado(exato(p), true) else Resultado(aproximado(p, semente), false)
+    }
+
+    // ---------------- Exato ----------------
+
+    /** As 3 melhores soluções diferentes (ou menos, se não houver 3). */
+    fun exato(p: Problema): List<Solucao> {
+        val n = p.n
+        val total = 1 shl n
+        // Held-Karp com as 3 melhores: hk[(mask*n + j)*3 + r] = custo do r-ésimo melhor caminho que sai da
+        // partida, visita mask e termina em j.
+        val hk = FloatArray(total * n * 3) { INF }
+        val hkPrevJ = ByteArray(total * n * 3)
+        val hkPrevR = ByteArray(total * n * 3)
+        for (j in 0 until n) { val e = ((1 shl j) * n + j) * 3; hk[e] = p.d[0][j + 1].toFloat(); hkPrevJ[e] = -1 }
+        for (mask in 1 until total) {
+            for (j in 0 until n) {
+                if (mask and (1 shl j) == 0) continue
+                val base = (mask * n + j) * 3
+                if (hk[base] == INF) continue
+                for (k in 0 until n) {
+                    if (mask and (1 shl k) != 0) continue
+                    val nm = mask or (1 shl k)
+                    val dest = (nm * n + k) * 3
+                    val djk = p.d[j + 1][k + 1].toFloat()
+                    for (r in 0 until 3) {
+                        val v = hk[base + r]
+                        if (v == INF) break
+                        val c = v + djk
+                        if (c >= hk[dest + 2]) break
+                        inserir3(hk, hkPrevJ, hkPrevR, dest, c, j, r)
+                    }
+                }
+            }
+        }
+        // melhor caminho de cada subconjunto: top-3 entre os finais
+        val pc = FloatArray(total * 3) { INF }
+        val pcJ = ByteArray(total * 3); val pcR = ByteArray(total * 3)
+        for (mask in 1 until total) {
+            val b = mask * 3
+            for (j in 0 until n) {
+                if (mask and (1 shl j) == 0) continue
+                for (r in 0 until 3) {
+                    val v = hk[(mask * n + j) * 3 + r]
+                    if (v == INF || v >= pc[b + 2]) break
+                    inserir3(pc, pcJ, pcR, b, v, j, r)
+                }
+            }
+        }
+
+        // grupos válidos: lotação e travas (as paradas travadas no mesmo carro ficam juntas, e carros
+        // diferentes não se misturam)
+        val pessoasMask = IntArray(total)
+        for (mask in 1 until total) { val low = Integer.numberOfTrailingZeros(mask); pessoasMask[mask] = pessoasMask[mask and (mask - 1)] + p.pessoas[low] }
+        val travaMask = IntArray(p.carros + 1)
+        for (i in 0 until n) if (p.travas[i] > 0) travaMask[p.travas[i]] = travaMask[p.travas[i]] or (1 shl i)
+        val valido = BooleanArray(total) { mask ->
+            if (mask == 0 || pessoasMask[mask] > p.lotacao) return@BooleanArray false
+            var labels = 0
+            for (c in 1..p.carros) {
+                val t = travaMask[c]
+                if (t == 0) continue
+                val x = mask and t
+                if (x != 0) { if (x != t) return@BooleanArray false; labels++ }
+            }
+            labels <= 1
+        }
+
+        // Divisão em k grupos: f[c][mask] = top-3 de dividir mask em c grupos válidos (o grupo que tem a
+        // menor parada de mask é escolhido primeiro, para não contar a mesma divisão duas vezes).
+        val k = p.carros
+        val f = Array(k + 1) { FloatArray(total * 3) { INF } }
+        val fG = Array(k + 1) { IntArray(total * 3) }
+        val fRg = Array(k + 1) { ByteArray(total * 3) }
+        val fRr = Array(k + 1) { ByteArray(total * 3) }
+        for (mask in 1 until total) if (valido[mask]) for (r in 0 until 3) {
+            f[1][mask * 3 + r] = pc[mask * 3 + r]; fG[1][mask * 3 + r] = mask; fRg[1][mask * 3 + r] = r.toByte()
+        }
+        for (c in 2..k) {
+            val fc = f[c]; val fa = f[c - 1]
+            for (mask in 1 until total) {
+                if (Integer.bitCount(mask) < c) continue
+                val low = mask and -mask
+                val resto = mask xor low
+                val b = mask * 3
+                // g = low + submáscara de resto
+                var sub = resto
+                while (true) {
+                    val g = sub or low
+                    val r2 = mask xor g
+                    if (r2 != 0 && valido[g] && fa[r2 * 3] != INF) {
+                        for (rg in 0 until 3) {
+                            val vg = pc[g * 3 + rg]
+                            if (vg == INF || vg + fa[r2 * 3] >= fc[b + 2]) break
+                            for (rr in 0 until 3) {
+                                val v = vg + fa[r2 * 3 + rr]
+                                if (fa[r2 * 3 + rr] == INF || v >= fc[b + 2]) break
+                                inserirDivisao(fc, fG[c], fRg[c], fRr[c], b, v, g, rg, rr)
+                            }
+                        }
+                    }
+                    if (sub == 0) break
+                    sub = (sub - 1) and resto
+                }
+            }
+        }
+
+        val tudo = total - 1
+        val solucoes = ArrayList<Solucao>()
+        for (r in 0 until 3) {
+            if (f[k][tudo * 3 + r] == INF) break
+            // desmonta a divisão
+            val grupos = ArrayList<List<Int>>()
+            var mask = tudo; var c = k; var rank = r
+            while (c >= 1) {
+                val e = mask * 3 + rank
+                val g = fG[c][e]; val rg = fRg[c][e].toInt(); val rr = fRr[c][e].toInt()
+                grupos.add(caminhoHk(n, g, pcJ[g * 3 + rg].toInt(), pcR[g * 3 + rg].toInt(), hkPrevJ, hkPrevR))
+                mask = mask xor g; c--; rank = rr
+            }
+            solucoes.add(montar(p, grupos))
+        }
+        if (solucoes.isEmpty()) throw ProblemaInvalido("Não há como dividir as paradas com essa lotação e essas travas.")
+        return solucoes
+    }
+
+    private fun caminhoHk(n: Int, mask0: Int, j0: Int, r0: Int, prevJ: ByteArray, prevR: ByteArray): List<Int> {
+        val ordem = ArrayList<Int>()
+        var mask = mask0; var j = j0; var r = r0
+        while (j >= 0) {
+            ordem.add(j)
+            val e = (mask * n + j) * 3 + r
+            val pj = prevJ[e].toInt(); val pr = prevR[e].toInt()
+            mask = mask xor (1 shl j); j = pj; r = pr
+        }
+        ordem.reverse()
+        return ordem
+    }
+
+    /** Insere (v, a, b) entre os 3 menores em arr[base..base+2], mantendo a ordem. */
+    private fun inserir3(arr: FloatArray, pa: ByteArray, pb: ByteArray, base: Int, v: Float, a: Int, b: Int) {
+        var i = 2
+        if (v >= arr[base + 2]) return
+        while (i > 0 && arr[base + i - 1] > v) {
+            arr[base + i] = arr[base + i - 1]; pa[base + i] = pa[base + i - 1]; pb[base + i] = pb[base + i - 1]; i--
+        }
+        arr[base + i] = v; pa[base + i] = a.toByte(); pb[base + i] = b.toByte()
+    }
+
+    private fun inserirDivisao(arr: FloatArray, g: IntArray, rg: ByteArray, rr: ByteArray, base: Int, v: Float, gv: Int, rgv: Int, rrv: Int) {
+        var i = 2
+        while (i > 0 && arr[base + i - 1] > v) {
+            arr[base + i] = arr[base + i - 1]; g[base + i] = g[base + i - 1]; rg[base + i] = rg[base + i - 1]; rr[base + i] = rr[base + i - 1]; i--
+        }
+        arr[base + i] = v; g[base + i] = gv; rg[base + i] = rgv.toByte(); rr[base + i] = rrv.toByte()
+    }
+
+    /** Numera os carros: grupo com parada travada vai no carro da trava; os outros ocupam os números livres. */
+    private fun montar(p: Problema, grupos: List<List<Int>>): Solucao {
+        val numero = IntArray(grupos.size)
+        val usados = HashSet<Int>()
+        for ((i, g) in grupos.withIndex()) {
+            val t = g.map { p.travas[it] }.firstOrNull { it > 0 }
+            if (t != null) { numero[i] = t; usados.add(t) }
+        }
+        val livres = (1..p.carros).filter { it !in usados }.iterator()
+        val ordemLivres = grupos.indices.filter { numero[it] == 0 }.sortedBy { grupos[it].first() }
+        for (i in ordemLivres) numero[i] = livres.next()
+        val rotas = grupos.indices.map { RotaCarro(numero[it], grupos[it], custoRota(p.d, grupos[it])) }.sortedBy { it.carro }
+        return Solucao(rotas, rotas.sumOf { it.metros })
+    }
+
+    fun custoRota(d: Array<DoubleArray>, ordem: List<Int>): Double {
+        var c = 0.0; var ant = 0
+        for (s in ordem) { c += d[ant][s + 1]; ant = s + 1 }
+        return c
+    }
+
+    // ---------------- Aproximado (acima de 15 paradas) ----------------
+
+    /**
+     * Vizinho mais próximo (respeitando lotação e travas), seguido de 2-opt e Or-opt em cada carro e de trocas de
+     * paradas entre carros. Repete com variações e fica com as 3 melhores soluções diferentes.
+     */
+    fun aproximado(p: Problema, semente: Long = 1, tentativas: Int = 40): List<Solucao> {
+        val rnd = Random(semente)
+        val vistas = HashMap<String, Solucao>()
+        for (t in 0 until tentativas) {
+            val rotas = construir(p, rnd, aleatorio = t > 0) ?: continue
+            melhorar(p, rotas)
+            val sol = montar(p, rotas.filter { it.isNotEmpty() }.map { it.toList() })
+            val chave = sol.rotas.map { it.paradas.joinToString(",") }.sorted().joinToString("|")
+            vistas.putIfAbsent(chave, sol)
+        }
+        if (vistas.isEmpty()) throw ProblemaInvalido("Não foi possível dividir as paradas com essa lotação e essas travas.")
+        return vistas.values.sortedBy { it.metros }.take(3)
+    }
+
+    private fun construir(p: Problema, rnd: Random, aleatorio: Boolean): List<MutableList<Int>>? {
+        val n = p.n; val k = p.carros
+        val rotas = List(k) { ArrayList<Int>() }
+        val carga = IntArray(k)
+        val livre = BooleanArray(n) { true }
+        // travadas primeiro, cada uma no seu carro
+        for (i in 0 until n) if (p.travas[i] > 0) { rotas[p.travas[i] - 1].add(i); carga[p.travas[i] - 1] += p.pessoas[i]; livre[i] = false }
+        var restantes = livre.count { it }
+        for (c in 0 until k) {
+            val vaziosDepois = (c + 1 until k).count { rotas[it].isEmpty() }
+            while (restantes > vaziosDepois) {
+                val ultimo = rotas[c].lastOrNull()?.let { it + 1 } ?: 0
+                val cands = (0 until n).filter { livre[it] && carga[c] + p.pessoas[it] <= p.lotacao }
+                    .sortedBy { p.d[ultimo][it + 1] }
+                if (cands.isEmpty()) break
+                // no último carro, todos os que sobraram
+                val escolha = if (aleatorio && cands.size > 1 && rnd.nextInt(3) == 0) cands[1] else cands[0]
+                // deixa espaço: se este carro encher demais, os próximos podem ficar sem parada; o limite acima cuida disso
+                rotas[c].add(escolha); carga[c] += p.pessoas[escolha]; livre[escolha] = false; restantes--
+                if (c < k - 1 && aleatorio && rnd.nextInt(n) == 0) break
+            }
+        }
+        if (restantes > 0) {
+            // sobrou alguém: tenta pôr onde couber
+            for (i in 0 until n) if (livre[i]) {
+                val c = (0 until k).filter { carga[it] + p.pessoas[i] <= p.lotacao }.minByOrNull { carga[it] } ?: return null
+                rotas[c].add(i); carga[c] += p.pessoas[i]; livre[i] = false
+            }
+        }
+        if (rotas.any { it.isEmpty() }) return null
+        return rotas
+    }
+
+    private fun melhorar(p: Problema, rotas: List<MutableList<Int>>) {
+        var melhorou = true
+        var voltas = 0
+        while (melhorou && voltas++ < 50) {
+            melhorou = false
+            for (r in rotas) if (otimizarRota(p.d, r)) melhorou = true
+            if (moverEntreCarros(p, rotas)) melhorou = true
+        }
+    }
+
+    /** 2-opt e Or-opt num caminho aberto (custos assimétricos: o custo é recalculado inteiro). */
+    fun otimizarRota(d: Array<DoubleArray>, r: MutableList<Int>): Boolean {
+        var algum = false
+        var melhorou = true
+        while (melhorou) {
+            melhorou = false
+            val atual = custoRota(d, r)
+            // 2-opt: inverte o trecho i..j
+            loop@ for (i in 0 until r.size - 1) for (j in i + 1 until r.size) {
+                val novo = ArrayList(r); novo.subList(i, j + 1).reverse()
+                if (custoRota(d, novo) < atual - 1e-6) { r.clear(); r.addAll(novo); melhorou = true; algum = true; break@loop }
+            }
+            if (melhorou) continue
+            // Or-opt: move um bloco de 1 a 3 paradas para outra posição
+            loop@ for (tam in 1..3) for (i in 0..r.size - tam) {
+                val bloco = r.subList(i, i + tam).toList()
+                val resto = ArrayList(r); repeat(tam) { resto.removeAt(i) }
+                for (pos in 0..resto.size) {
+                    if (pos == i) continue
+                    val novo = ArrayList(resto); novo.addAll(pos, bloco)
+                    if (custoRota(d, novo) < atual - 1e-6) { r.clear(); r.addAll(novo); melhorou = true; algum = true; break@loop }
+                }
+            }
+        }
+        return algum
+    }
+
+    private fun moverEntreCarros(p: Problema, rotas: List<MutableList<Int>>): Boolean {
+        val carga = rotas.map { r -> r.sumOf { p.pessoas[it] } }.toMutableList()
+        var algum = false
+        for (a in rotas.indices) for (b in rotas.indices) {
+            if (a == b) continue
+            var i = 0
+            while (i < rotas[a].size) {
+                val s = rotas[a][i]
+                if (p.travas[s] > 0 || rotas[a].size == 1 || carga[b] + p.pessoas[s] > p.lotacao) { i++; continue }
+                val antes = custoRota(p.d, rotas[a]) + custoRota(p.d, rotas[b])
+                val semA = ArrayList(rotas[a]).apply { removeAt(i) }
+                var melhorPos = -1; var melhorCusto = antes - 1e-6
+                val cA = custoRota(p.d, semA)
+                for (pos in 0..rotas[b].size) {
+                    val comB = ArrayList(rotas[b]).apply { add(pos, s) }
+                    val c = cA + custoRota(p.d, comB)
+                    if (c < melhorCusto) { melhorCusto = c; melhorPos = pos }
+                }
+                if (melhorPos >= 0) {
+                    rotas[a].removeAt(i); rotas[b].add(melhorPos, s)
+                    carga[a] -= p.pessoas[s]; carga[b] += p.pessoas[s]; algum = true
+                } else i++
+            }
+        }
+        return algum
+    }
+}

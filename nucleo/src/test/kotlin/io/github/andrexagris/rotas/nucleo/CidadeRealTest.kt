@@ -1,0 +1,80 @@
+package io.github.andrexagris.rotas.nucleo
+
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import kotlin.random.Random
+
+/**
+ * Medição com uma cidade real (resposta da Overpass salva em arquivo). Só roda quando o arquivo é informado:
+ *     ./gradlew :nucleo:test --tests '*CidadeRealTest*' -Drotas.cidade=/caminho/joinville.json
+ * Metas do plano: preparar em até uns 2 minutos e calcular 10 paradas em menos de 1 segundo.
+ */
+class CidadeRealTest {
+    @Test
+    fun medirCidadeReal() {
+        val caminho = System.getProperty("rotas.cidade")
+        assumeTrue("sem -Drotas.cidade", caminho != null && File(caminho).exists())
+        val json = File(caminho!!)
+
+        var t0 = System.nanoTime()
+        val cidade = json.bufferedReader().use { Preparacao.preparar("Joinville", it, json.length(), Ponto(-26.3045, -48.8487)) }
+        val prep = (System.nanoTime() - t0) / 1e6
+
+        val arquivo = File.createTempFile("cidade", ".rotas")
+        t0 = System.nanoTime()
+        cidade.salvar(arquivo)
+        val salvar = (System.nanoTime() - t0) / 1e6
+
+        t0 = System.nanoTime()
+        val c = Cidade.carregar(arquivo)
+        val carregar = (System.nanoTime() - t0) / 1e6
+
+        val conectados = c.segConectado.count { it }
+        println("Download bruto: ${"%.1f".format(json.length() / 1e6)} MB")
+        println("Preparação: ${"%.0f".format(prep)} ms | salvar: ${"%.0f".format(salvar)} ms | carregar: ${"%.0f".format(carregar)} ms")
+        println("Arquivo: ${"%.2f".format(arquivo.length() / 1e6)} MB")
+        println("Nós: ${c.totalNos} | segmentos: ${c.totalSegmentos} (conectados: $conectados) | arcos: ${c.arcDestino.size} | ruas: ${c.totalRuas} | endereços: ${c.endNumero.size} | bairros: ${c.bairros.size}")
+
+        // busca de endereço
+        val busca = BuscaEndereco(c)
+        for (q in listOf("xv de novembro", "av getulio vargas", "dona francisca", "rua blumenau")) {
+            t0 = System.nanoTime()
+            val r = busca.buscarRuas(q)
+            val ms = (System.nanoTime() - t0) / 1e6
+            println("Busca \"$q\": ${r.size} ruas em ${"%.0f".format(ms)} ms; primeira: ${r.firstOrNull()?.descricao}")
+            r.firstOrNull()?.let { println("   nº 500: ${busca.localizar(it.rua, 500).let { e -> "${e.texto} (${e.precisao})" }}") }
+        }
+        val semBairro = c.segBairro.count { it < 0 }
+        println("Segmentos sem bairro: $semBairro de ${c.totalSegmentos}")
+
+        // 10 paradas: endereços sorteados, partida no centro
+        val rnd = Random(2026)
+        val tempos = ArrayList<Double>()
+        repeat(5) { rodada ->
+            val pontos = ArrayList<Encaixe>()
+            t0 = System.nanoTime()
+            pontos.add(Encaixador.encaixar(c, Ponto(-26.2465, -48.8417))!!) // UDESC (aprox.)
+            repeat(10) {
+                val i = rnd.nextInt(c.endNumero.size)
+                pontos.add(Encaixador.encaixar(c, c.endX[i], c.endY[i])!!)
+            }
+            val dist = Distancias(c)
+            val m = dist.matriz(pontos)
+            val tMatriz = (System.nanoTime() - t0) / 1e6
+            val r = Otimizador.resolver(Problema(m.d, IntArray(10) { 1 }, 3, 4))
+            for (s in r.solucoes) for (rota in s.rotas) {
+                var ant = 0
+                for (p in rota.paradas) { dist.geometria(m.caminho(ant, p + 1)!!); ant = p + 1 }
+            }
+            val total = (System.nanoTime() - t0) / 1e6
+            tempos.add(total)
+            println("Rodada ${rodada + 1}: matriz ${"%.0f".format(tMatriz)} ms, total ${"%.0f".format(total)} ms, melhor ${Texto.distancia(r.solucoes[0].metros)} em 3 carros")
+        }
+        // a primeira rodada aquece a JVM; as metas valem para as seguintes
+        assertTrue("cálculo de 10 paradas lento: $tempos", tempos.drop(1).all { it < 1000 })
+        assertTrue("preparação lenta: $prep ms", prep < 120_000)
+        arquivo.delete()
+    }
+}
