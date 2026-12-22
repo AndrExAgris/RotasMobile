@@ -53,9 +53,9 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
     val barra = @Composable {
         OdBarraInferior(
             listOf(
-                OdDestino("inicio", "Início", OdIcones.Inicio, OdIcones.InicioCheio),
                 OdDestino("lugares", "Lugares", OdIcones.Estrela, OdIcones.EstrelaCheia),
-                OdDestino("mais", "Mais", OdIcones.Configuracoes, OdIcones.ConfiguracoesCheio),
+                OdDestino("inicio", "Início", OdIcones.Inicio, OdIcones.InicioCheio),
+                OdDestino("mais", "Configurações", OdIcones.Configuracoes, OdIcones.ConfiguracoesCheio),
             ),
             aba, { aba = it },
         )
