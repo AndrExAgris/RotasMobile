@@ -312,8 +312,10 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     /** Calcula a ordem e a divisão. Devolve uma mensagem de erro, ou null se deu certo. */
     suspend fun calcular(): String? {
         val ab = _aberta.value ?: return "Prepare uma cidade primeiro."
-        val partida = partida ?: return if (_config.value.modo.destino) "Escolha o destino." else "Escolha o ponto de partida."
-        val lista = paradas
+        // lê do banco, e não do fluxo, para pegar uma trava que acabou de ser gravada
+        val todas = banco.paradas().lista()
+        val partida = todas.firstOrNull { it.partida } ?: return if (_config.value.modo.destino) "Escolha o destino." else "Escolha o ponto de partida."
+        val lista = todas.filter { !it.partida }
         if (lista.isEmpty()) return "Adicione pelo menos uma parada."
         val cfg = _config.value
         _calculando.value = true
@@ -331,10 +333,11 @@ class Modelo(app: Application) : AndroidViewModel(app) {
                 }
                 val dist = Distancias(c)
                 val m = dist.matriz(pontos)
-                val problema = if (cfg.entrega) Problema(m.d, IntArray(lista.size) { 1 }, 1, Int.MAX_VALUE)
+                val ultimas = BooleanArray(lista.size) { !cfg.modo.destino && lista[it].ultima }
+                val problema = if (cfg.entrega) Problema(m.d, IntArray(lista.size) { 1 }, 1, Int.MAX_VALUE, ultimas = ultimas)
                 else Problema(
                     m.d, IntArray(lista.size) { lista[it].pessoas }, carrosEmUso(lista, cfg), cfg.lotacaoAtual,
-                    IntArray(lista.size) { lista[it].trava }, destino = cfg.modo.destino,
+                    IntArray(lista.size) { lista[it].trava }, ultimas, destino = cfg.modo.destino,
                 )
                 val r = try { Otimizador.resolver(problema) } catch (e: ProblemaInvalido) { return@withContext e.message }
                 val trajetos = r.solucoes.map { s ->
@@ -354,13 +357,24 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Trava (ou destrava) a parada no carro indicado; o resultado atual continua na tela até recalcular. */
-    fun travar(p: Parada, carro: Int) {
-        viewModelScope.launch { banco.paradas().atualizar(p.copy(trava = carro)) }
+    /**
+     * Muda as travas da parada (carro e/ou última). Se já há um resultado, recalcula na hora; se as travas
+     * deixarem a divisão impossível, desfaz a mudança e devolve o motivo.
+     */
+    suspend fun mudarTravas(p: Parada, trava: Int? = null, ultima: Boolean? = null): String? {
+        // a parada pode vir de um cálculo antigo: parte do que está gravado agora
+        val atual = banco.paradas().lista().firstOrNull { it.id == p.id } ?: return null
+        banco.paradas().atualizar(atual.copy(trava = trava ?: atual.trava, ultima = ultima ?: atual.ultima))
+        if (_calculo.value == null) return null
+        val erro = calcular()
+        if (erro != null) banco.paradas().atualizar(atual)
+        return erro
     }
 
     fun destravarTodas() {
-        viewModelScope.launch { banco.paradas().atualizarVarias(banco.paradas().lista().filter { it.trava != 0 }.map { it.copy(trava = 0) }) }
+        viewModelScope.launch {
+            banco.paradas().atualizarVarias(banco.paradas().lista().filter { it.trava != 0 || it.ultima }.map { it.copy(trava = 0, ultima = false) })
+        }
     }
 
     fun descartarCalculo() { _calculo.value = null }
@@ -376,7 +390,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         o.put("paradas", JSONArray().apply {
             banco.paradas().lista().forEach {
                 put(JSONObject().put("ordem", it.ordem).put("nome", it.nome).put("lat", it.lat).put("lon", it.lon)
-                    .put("endereco", it.endereco).put("pessoas", it.pessoas).put("trava", it.trava))
+                    .put("endereco", it.endereco).put("pessoas", it.pessoas).put("trava", it.trava).put("ultima", it.ultima))
             }
         })
         o.put("ajustes", JSONObject(ajustes.exportar()))
@@ -406,7 +420,8 @@ class Modelo(app: Application) : AndroidViewModel(app) {
             for (i in 0 until a.length()) {
                 val p = a.getJSONObject(i)
                 paradas.add(Parada(ordem = p.getInt("ordem"), nome = p.optString("nome"), lat = p.getDouble("lat"), lon = p.getDouble("lon"),
-                    endereco = p.optString("endereco"), pessoas = p.optInt("pessoas", 1).coerceIn(1, 20), trava = p.optInt("trava", 0)))
+                    endereco = p.optString("endereco"), pessoas = p.optInt("pessoas", 1).coerceIn(1, 20), trava = p.optInt("trava", 0),
+                    ultima = p.optBoolean("ultima", false)))
             }
         }
         if (paradas.isNotEmpty()) banco.paradas().substituir(paradas)

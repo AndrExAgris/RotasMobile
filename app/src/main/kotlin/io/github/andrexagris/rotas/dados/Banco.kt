@@ -1,6 +1,7 @@
 package io.github.andrexagris.rotas.dados
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
@@ -12,6 +13,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** Cidade preparada: o arquivo com o mapa fica em filesDir/cidades/<arquivo>. */
@@ -53,6 +56,8 @@ data class Parada(
     val pessoas: Int = 1,
     /** 0 = livre; c = travada no carro c */
     val trava: Int = 0,
+    /** true = o carro que tiver esta parada termina nela */
+    @ColumnInfo(defaultValue = "0") val ultima: Boolean = false,
 ) {
     val partida get() = ordem < 0
     /** Nome para mostrar: o nome dado, ou o endereço. */
@@ -94,16 +99,24 @@ interface ParadaDao {
     suspend fun substituir(lista: List<Parada>) { limparTudo(); lista.forEach { inserir(it) } }
 }
 
-@Database(entities = [CidadeSalva::class, Lugar::class, Parada::class], version = 1, exportSchema = false)
+@Database(entities = [CidadeSalva::class, Lugar::class, Parada::class], version = 2, exportSchema = false)
 abstract class Banco : RoomDatabase() {
     abstract fun cidades(): CidadeDao
     abstract fun lugares(): LugarDao
     abstract fun paradas(): ParadaDao
 
     companion object {
+        /** Versão 2: trava como última parada. */
+        val DE_1_PARA_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE parada ADD COLUMN ultima INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile private var instancia: Banco? = null
         fun de(contexto: Context): Banco = instancia ?: synchronized(this) {
-            instancia ?: Room.databaseBuilder(contexto.applicationContext, Banco::class.java, "rotas.db").build().also { instancia = it }
+            instancia ?: Room.databaseBuilder(contexto.applicationContext, Banco::class.java, "rotas.db")
+                .addMigrations(DE_1_PARA_2).build().also { instancia = it }
         }
     }
 }

@@ -136,8 +136,10 @@ fun TelaInicio(
                                     if (p.nome.isNotBlank()) add(p.endereco)
                                     if (!config.entrega && p.pessoas != 1) add(pessoas(p.pessoas))
                                     if (p.trava > 0 && !config.entrega) add("travada no carro ${p.trava}")
+                                    if (p.ultima && !config.modo.destino) add("última parada")
                                 }.joinToString(" · ").ifBlank { null }
                                 LinhaLista(p.titulo, subtitulo = sub, aoClicar = { folha = p }, inicio = { Selo("${i + 1}", corParada) }) {
+                                    if (p.ultima && !config.modo.destino) Icon(Icones.Bandeira, "Última parada", Modifier.size(18.dp))
                                     if (p.trava > 0 && !config.entrega) Icon(OdIcones.Cadeado, "Travada", Modifier.size(18.dp))
                                 }
                             }
@@ -188,6 +190,10 @@ fun TelaInicio(
                 toasts.mostrar("\"${p.titulo}\" salvo nos lugares.")
             }
             if (p.trava > 0) OdItemFolha("Destravar do carro ${p.trava}", Icones.CadeadoAberto) { folha = null; modelo.atualizarParada(p.copy(trava = 0)) }
+            if (!p.partida && !config.modo.destino) {
+                if (p.ultima) OdItemFolha("Destravar como última parada", Icones.CadeadoAberto) { folha = null; modelo.atualizarParada(p.copy(ultima = false)) }
+                else OdItemFolha("Travar como última parada", Icones.Bandeira) { folha = null; modelo.atualizarParada(p.copy(ultima = true)) }
+            }
             if (!p.partida) OdItemFolha("Remover parada", OdIcones.Lixeira) {
                 folha = null
                 modelo.removerParada(p)

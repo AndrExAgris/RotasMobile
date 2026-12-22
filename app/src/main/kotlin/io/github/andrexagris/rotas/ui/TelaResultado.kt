@@ -69,7 +69,8 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
 
     // travas atuais (podem ter mudado desde o cálculo)
     val travaAtual = todas.orEmpty().associate { it.id to it.trava }
-    val travasMudaram = calculo.paradas.any { (travaAtual[it.id] ?: it.trava) != it.trava }
+    val ultimaAtual = todas.orEmpty().associate { it.id to it.ultima }
+    val travasMudaram = calculo.paradas.any { (travaAtual[it.id] ?: it.trava) != it.trava || (ultimaAtual[it.id] ?: it.ultima) != it.ultima }
 
     val cores = sol.rotas.associate { it.carro to corCarro(it.carro) }
     val linhas = sol.rotas.mapIndexed { i, r -> Linha(calculo.trajetos[alt][i], cores[r.carro]!!) }
@@ -118,12 +119,13 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
                     }
                 }
                 items(sol.rotas, key = { "carro-${it.carro}-$alt" }) { r ->
-                    CartaoCarro(r.carro, cores[r.carro]!!, r.paradas.map { calculo.paradas[it] }, r.metros, calculo.modo, travaAtual,
+                    CartaoCarro(r.carro, cores[r.carro]!!, r.paradas.map { calculo.paradas[it] }, r.metros, calculo.modo, travaAtual, ultimaAtual,
                         aoCopiar = {
                             copiar(contexto, r.paradas.joinToString("\n") { enderecoParaColar(aberta, calculo.paradas[it]) })
                             toasts.mostrar("Endereços do carro ${r.carro} copiados, em ordem.")
                         },
-                        aoTravar = { p, carro -> modelo.travar(p, carro) },
+                        aoTravar = { p, carro -> escopo.launch { modelo.mudarTravas(p, trava = carro)?.let { toasts.mostrar(it, OdTipoToast.Erro) } } },
+                        aoUltima = { p -> escopo.launch { modelo.mudarTravas(p, ultima = !(ultimaAtual[p.id] ?: p.ultima))?.let { toasts.mostrar(it, OdTipoToast.Erro) } } },
                         mostrarCarro = sol.rotas.size > 1 || !calculo.entrega,
                     )
                 }
@@ -145,8 +147,8 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
 
 @Composable
 private fun CartaoCarro(
-    carro: Int, cor: Color, paradas: List<Parada>, metros: Double, modo: io.github.andrexagris.rotas.Modo, travaAtual: Map<Long, Int>,
-    aoCopiar: () -> Unit, aoTravar: (Parada, Int) -> Unit, mostrarCarro: Boolean,
+    carro: Int, cor: Color, paradas: List<Parada>, metros: Double, modo: io.github.andrexagris.rotas.Modo, travaAtual: Map<Long, Int>, ultimaAtual: Map<Long, Boolean>,
+    aoCopiar: () -> Unit, aoTravar: (Parada, Int) -> Unit, aoUltima: (Parada) -> Unit, mostrarCarro: Boolean,
 ) {
     val entrega = modo.entrega
     val c = OdTema.cores
@@ -168,8 +170,14 @@ private fun CartaoCarro(
             val sub = buildList {
                 if (p.nome.isNotBlank()) add(p.endereco)
                 if (!entrega) add(modo.pessoasNaParada(p.pessoas))
+                if (ultimaAtual[p.id] ?: p.ultima) add("última parada")
             }.joinToString(" · ")
             LinhaLista(p.titulo, subtitulo = sub.ifBlank { null }, inicio = { Selo("${k + 1}", cor) }) {
+                if (!modo.destino) OdBotaoIcone(
+                    Icones.Bandeira,
+                    if (ultimaAtual[p.id] ?: p.ultima) "Destravar ${p.titulo} como última parada" else "Travar ${p.titulo} como última parada",
+                    { aoUltima(p) },
+                )
                 if (!entrega) OdBotaoIcone(
                     if (travada) OdIcones.Cadeado else Icones.CadeadoAberto,
                     if (travada) "Destravar ${p.titulo} do carro $carro" else "Travar ${p.titulo} no carro $carro",
