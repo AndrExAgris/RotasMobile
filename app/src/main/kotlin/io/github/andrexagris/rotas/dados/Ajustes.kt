@@ -24,16 +24,18 @@ class Ajustes(contexto: Context) {
         get() = sp.getInt("carros", 0)
         set(v) = sp.edit().putInt("carros", v).apply()
 
-    var modoEntrega: Boolean
-        get() = sp.getBoolean("entrega", false)
-        set(v) = sp.edit().putBoolean("entrega", v).apply()
+    /** Tipo de cálculo: "partida", "destino" ou "entrega" (versões antigas guardavam só "entrega" = true). */
+    var modo: String
+        get() = sp.getString("modo", null) ?: if (sp.getBoolean("entrega", false)) "entrega" else "partida"
+        set(v) = sp.edit().putString("modo", v).apply()
 
-    fun exportar(): Map<String, Any> = mapOf("lotacaoPadrao" to lotacaoPadrao, "lotacao" to lotacao, "carros" to carros, "entrega" to modoEntrega)
+    fun exportar(): Map<String, Any> = mapOf("lotacaoPadrao" to lotacaoPadrao, "lotacao" to lotacao, "carros" to carros, "modo" to modo)
 
     fun importar(m: Map<String, Any?>) {
         (m["lotacaoPadrao"] as? Number)?.let { lotacaoPadrao = it.toInt().coerceIn(1, 20) }
         (m["lotacao"] as? Number)?.let { lotacao = it.toInt().coerceIn(0, 20) }
         (m["carros"] as? Number)?.let { carros = it.toInt().coerceIn(0, 40) }
-        (m["entrega"] as? Boolean)?.let { modoEntrega = it }
+        (m["modo"] as? String)?.takeIf { it in setOf("partida", "destino", "entrega") }?.let { modo = it }
+            ?: (m["entrega"] as? Boolean)?.let { modo = if (it) "entrega" else "partida" }
     }
 }

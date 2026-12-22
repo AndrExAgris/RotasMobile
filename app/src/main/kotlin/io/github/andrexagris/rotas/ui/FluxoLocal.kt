@@ -112,12 +112,12 @@ fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts:
     BackHandler { voltar() }
 
     val oQue = when (objetivo) {
-        Objetivo.Partida -> "a partida"
+        Objetivo.Partida -> config.modo.oPonto
         Objetivo.NovaParada, is Objetivo.PosicaoParada -> "a parada"
         else -> "o lugar"
     }
     val titulo = when (objetivo) {
-        Objetivo.Partida -> "Ponto de partida"
+        Objetivo.Partida -> config.modo.tituloEscolhaPonto
         Objetivo.NovaParada -> "Nova parada"
         Objetivo.NovoLugar -> "Novo lugar"
         is Objetivo.PosicaoParada -> "Ajustar posição"
@@ -137,7 +137,7 @@ fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts:
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (passo) {
                 Passo.Escolha -> PassoEscolha(
-                    objetivo, temLugares = lugares.isNotEmpty() && objetivo != Objetivo.NovoLugar,
+                    objetivo, config.modo, temLugares = lugares.isNotEmpty() && objetivo != Objetivo.NovoLugar,
                     aoEscolher = { ir(it) },
                 )
                 Passo.Endereco -> PassoEndereco(aberta) { l -> local = l; ir(Passo.Mapa) }
@@ -146,13 +146,13 @@ fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts:
                     local = Local(aberta.x(lg.lon), aberta.y(lg.lat), lg.endereco)
                     ir(Passo.Detalhes)
                 }
-                Passo.Localizacao -> PassoLocalizacao(aberta, aoAchar = { l -> local = l; ir(Passo.Mapa) }, aoVoltar = { voltar() })
+                Passo.Localizacao -> PassoLocalizacao(aberta, config.modo, aoAchar = { l -> local = l; ir(Passo.Mapa) }, aoVoltar = { voltar() })
                 Passo.Mapa -> PassoMapa(aberta, local, oQue, ajuste, aoMudar = { local = it }, aoConcluir = { concluirPosicao(it) })
-                Passo.Detalhes -> PassoDetalhes(objetivo, local!!, lugarEscolhido, config.entrega, aoConcluir = { nome, pessoas, salvar ->
+                Passo.Detalhes -> PassoDetalhes(objetivo, local!!, lugarEscolhido, config.modo, aoConcluir = { nome, pessoas, salvar ->
                     val l = local!!
                     val p = c.ponto(l.x, l.y)
                     when (objetivo) {
-                        Objetivo.Partida -> { modelo.definirPartida(nome, p.lat, p.lon, l.endereco); toasts.mostrar("Ponto de partida definido.") }
+                        Objetivo.Partida -> { modelo.definirPartida(nome, p.lat, p.lon, l.endereco); toasts.mostrar(config.modo.pontoDefinido) }
                         Objetivo.NovaParada -> modelo.adicionarParada(nome, p.lat, p.lon, l.endereco, pessoas)
                         else -> {}
                     }
@@ -168,9 +168,9 @@ fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts:
 }
 
 @Composable
-private fun PassoEscolha(objetivo: Objetivo, temLugares: Boolean, aoEscolher: (Passo) -> Unit) {
+private fun PassoEscolha(objetivo: Objetivo, modo: io.github.andrexagris.rotas.Modo, temLugares: Boolean, aoEscolher: (Passo) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(OdEspacos.e4), verticalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
-        OdTituloSecao(if (objetivo == Objetivo.Partida) "De onde vocês saem?" else "Como encontrar o lugar?")
+        OdTituloSecao(if (objetivo == Objetivo.Partida) modo.perguntaPonto else "Como encontrar o lugar?")
         Bloco {
             LinhaLista("Buscar endereço", subtitulo = "Rua e número, sem precisar de internet", aoClicar = { aoEscolher(Passo.Endereco) }, inicio = { Icon(Icones.Busca, null, Modifier.size(22.dp)) }) { Icon(OdIcones.Seta, null, Modifier.size(18.dp)) }
             LinhaLista("Tocar no mapa", subtitulo = "Marque o ponto com o dedo", aoClicar = { aoEscolher(Passo.Mapa) }, inicio = { Icon(Icones.Toque, null, Modifier.size(22.dp)) }) { Icon(OdIcones.Seta, null, Modifier.size(18.dp)) }
@@ -239,7 +239,7 @@ private fun PassoLugares(lugares: List<Lugar>, aoEscolher: (Lugar) -> Unit) {
 
 @SuppressLint("MissingPermission")
 @Composable
-private fun PassoLocalizacao(aberta: CidadeAberta, aoAchar: (Local) -> Unit, aoVoltar: () -> Unit) {
+private fun PassoLocalizacao(aberta: CidadeAberta, modo: io.github.andrexagris.rotas.Modo, aoAchar: (Local) -> Unit, aoVoltar: () -> Unit) {
     val contexto = LocalContext.current
     var estado by remember { mutableStateOf("pedindo") } // pedindo, buscando, negada, erro, fora
     var tentativa by remember { mutableIntStateOf(0) }
@@ -273,8 +273,8 @@ private fun PassoLocalizacao(aberta: CidadeAberta, aoAchar: (Local) -> Unit, aoV
             }
             else -> {
                 val msg = when (estado) {
-                    "negada" -> "Sem permissão de localização. Você pode escolher a partida por endereço ou tocando no mapa."
-                    "fora" -> "Você está fora do mapa de ${aberta.salva.nome}. Escolha a partida por endereço ou no mapa."
+                    "negada" -> "Sem permissão de localização. Você pode escolher ${modo.oPonto} por endereço ou tocando no mapa."
+                    "fora" -> "Você está fora do mapa de ${aberta.salva.nome}. Escolha ${modo.oPonto} por endereço ou no mapa."
                     else -> "Não foi possível achar sua localização. Confira se o GPS está ligado."
                 }
                 Text(msg, style = OdTema.tipografia.bodyLg, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -345,7 +345,7 @@ private fun PassoMapa(aberta: CidadeAberta, local: Local?, oQue: String, ajuste:
 }
 
 @Composable
-private fun PassoDetalhes(objetivo: Objetivo, local: Local, lugar: Lugar?, entrega: Boolean, aoConcluir: (nome: String, pessoas: Int, salvar: Boolean) -> Unit) {
+private fun PassoDetalhes(objetivo: Objetivo, local: Local, lugar: Lugar?, modo: io.github.andrexagris.rotas.Modo, aoConcluir: (nome: String, pessoas: Int, salvar: Boolean) -> Unit) {
     var nome by remember { mutableStateOf(lugar?.nome ?: "") }
     var pessoas by remember { mutableIntStateOf(1) }
     var salvar by remember { mutableStateOf(false) }
@@ -368,10 +368,10 @@ private fun PassoDetalhes(objetivo: Objetivo, local: Local, lugar: Lugar?, entre
             exemplo = if (objetivo == Objetivo.Partida) "Ex.: UDESC" else "Ex.: Casa do João",
             erro = erroNome,
         )
-        if (objetivo == Objetivo.NovaParada && !entrega) {
+        if (objetivo == Objetivo.NovaParada && !modo.entrega) {
             Bloco {
                 Box(Modifier.padding(horizontal = OdEspacos.e3)) {
-                    OdLinhaContador("Pessoas que descem aqui", pessoas, { pessoas = it }, min = 1, max = 20, passoSegurar = 1)
+                    OdLinhaContador(modo.pessoasAqui, pessoas, { pessoas = it }, min = 1, max = 20, passoSegurar = 1)
                 }
             }
         }
@@ -380,7 +380,7 @@ private fun PassoDetalhes(objetivo: Objetivo, local: Local, lugar: Lugar?, entre
                 OdLinhaInterruptor("Salvar nos lugares", salvar, { salvar = it; erroNome = null }, descricao = "Para usar de novo com um toque", icone = OdIcones.Estrela)
             }
         }
-        val acao = when (objetivo) { Objetivo.Partida -> "Usar como partida"; Objetivo.NovaParada -> "Adicionar parada"; else -> "Salvar lugar" }
+        val acao = when (objetivo) { Objetivo.Partida -> modo.usarComoPonto; Objetivo.NovaParada -> "Adicionar parada"; else -> "Salvar lugar" }
         OdBotao(acao, {
             if (precisaNome && nome.isBlank()) erroNome = if (objetivo == Objetivo.NovoLugar) "Dê um nome ao lugar." else "Dê um nome para salvar nos lugares."
             else aoConcluir(nome.trim(), pessoas, salvar)

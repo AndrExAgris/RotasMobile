@@ -71,6 +71,97 @@ class OtimizadorTest {
         Otimizador.resolver(Problema(reta(listOf(1.0, 2.0)), intArrayOf(1, 1), 3, 4))
     }
 
+    // ---------- mesmo destino ----------
+
+    @Test
+    fun mesmoDestinoNaReta() {
+        // destino em 0, embarques em 3, 1 e 2 km: o carro começa no mais longe e vem vindo
+        val p = Problema(reta(listOf(3000.0, 1000.0, 2000.0)), intArrayOf(1, 1, 1), 1, 4, destino = true)
+        val melhor = Otimizador.resolver(p).solucoes[0]
+        assertEquals(listOf(0, 2, 1), melhor.rotas[0].paradas)
+        assertEquals(3000.0, melhor.metros, 1e-6)
+    }
+
+    @Test
+    fun mesmoDestinoRespeitaADirecao() {
+        // mão única: de A para B é perto, de B para A é longe. Indo para o destino, A antes de B.
+        // índices: 0 = destino, 1 = A, 2 = B
+        val d = arrayOf(
+            doubleArrayOf(0.0, 500.0, 500.0),
+            doubleArrayOf(500.0, 0.0, 100.0),   // A → B = 100
+            doubleArrayOf(500.0, 900.0, 0.0),   // B → A = 900
+        )
+        val p = Problema(d, intArrayOf(1, 1), 1, 4, destino = true)
+        val melhor = Otimizador.resolver(p).solucoes[0]
+        assertEquals(listOf(0, 1), melhor.rotas[0].paradas) // A, B, destino
+        assertEquals(600.0, melhor.metros, 1e-6)
+        // na mesma matriz, saindo de 0, a ordem continua A, B (0 → A → B = 600; 0 → B → A = 1400)
+        assertEquals(listOf(0, 1), Otimizador.resolver(Problema(d, intArrayOf(1, 1), 1, 4)).solucoes[0].rotas[0].paradas)
+    }
+
+    @Test
+    fun mesmoDestinoDoisCarros() {
+        val p = Problema(reta(listOf(-1000.0, -2000.0, 1000.0, 2000.0)), IntArray(4) { 1 }, 2, 2, destino = true)
+        val melhor = Otimizador.resolver(p).solucoes[0]
+        assertEquals(4000.0, melhor.metros, 1e-6)
+        assertEquals(setOf(listOf(1, 0), listOf(3, 2)), melhor.rotas.map { it.paradas }.toSet())
+    }
+
+    // ---------- trava como última parada ----------
+
+    @Test
+    fun ultimaParadaFicaNoFim() {
+        // paradas em 1, 2 e 3 km; a de 2 km tem que ser a última: 0 → 1 → 3 → 2 = 4000
+        val p = Problema(reta(listOf(1000.0, 2000.0, 3000.0)), intArrayOf(1, 1, 1), 1, 4, ultimas = booleanArrayOf(false, true, false))
+        val melhor = Otimizador.resolver(p).solucoes[0]
+        assertEquals(listOf(0, 2, 1), melhor.rotas[0].paradas)
+        assertEquals(4000.0, melhor.metros, 1e-6)
+    }
+
+    @Test
+    fun ultimaEJuntoComTravaNoCarro() {
+        // a parada 0 (-1 km) é a última do carro 2; a 1 (-2 km) vai no carro 2 também
+        val d = reta(listOf(-1000.0, -2000.0, 1000.0, 2000.0))
+        val p = Problema(d, IntArray(4) { 1 }, 2, 4, travas = intArrayOf(2, 2, 0, 0), ultimas = booleanArrayOf(true, false, false, false))
+        val melhor = Otimizador.resolver(p).solucoes[0]
+        val carro2 = melhor.rotas.first { it.carro == 2 }
+        assertEquals(listOf(1, 0), carro2.paradas)
+        assertEquals(3000.0 + 2000.0, melhor.metros, 1e-6)
+    }
+
+    @Test(expected = ProblemaInvalido::class)
+    fun duasUltimasNumCarroSo() {
+        Otimizador.resolver(Problema(reta(listOf(1.0, 2.0)), intArrayOf(1, 1), 1, 4, ultimas = booleanArrayOf(true, true)))
+    }
+
+    @Test
+    fun aproximadoComUltimasEDestino() {
+        val rnd = Random(9)
+        val n = 22
+        val ultimas = BooleanArray(n).also { it[2] = true; it[7] = true }
+        val travas = IntArray(n).also { it[7] = 3; it[10] = 3 }
+        val p = Problema(matrizAleatoria(n, rnd), IntArray(n) { 1 }, 6, 4, travas, ultimas)
+        val r = Otimizador.resolver(p)
+        assertTrue(!r.exato)
+        r.solucoes.forEach { conferirSolucao(p, it) }
+        val pd = Problema(matrizAleatoria(n, rnd), IntArray(n) { 1 }, 6, 4, travas, destino = true)
+        Otimizador.resolver(pd).solucoes.forEach { conferirSolucao(pd, it) }
+    }
+
+    @Test
+    fun aproximadoComUltimasPertoDoExato() {
+        val rnd = Random(13)
+        repeat(4) {
+            val n = 12
+            val p = Problema(matrizAleatoria(n, rnd), IntArray(n) { 1 }, 3, 4, ultimas = BooleanArray(n).also { it[1] = true; it[5] = true })
+            val exato = Otimizador.exato(p)[0].metros
+            val aprox = Otimizador.aproximado(p)
+            aprox.forEach { conferirSolucao(p, it) }
+            assertTrue(aprox[0].metros >= exato - 1e-6)
+            assertTrue("aproximação ${aprox[0].metros} muito longe do exato $exato", aprox[0].metros <= exato * 1.15)
+        }
+    }
+
     // ---------- comparação com força bruta ----------
 
     private fun matrizAleatoria(n: Int, rnd: Random): Array<DoubleArray> {
@@ -99,7 +190,7 @@ class OtimizadorTest {
                 val grupos = atual + listOf(g)
                 if (!valida(p, grupos)) return
                 val chave = grupos.map { it.joinToString(",") }.sorted().joinToString("|")
-                vistos.getOrPut(chave) { grupos.sumOf { Otimizador.custoRota(p.d, it) } }
+                vistos.getOrPut(chave) { grupos.sumOf { Otimizador.custo(p, it) } }
                 return
             }
             for (fim in inicio + 1..n - restantes + 1) {
@@ -122,6 +213,9 @@ class OtimizadorTest {
         for (g in grupos) {
             if (g.sumOf { p.pessoas[it] } > p.lotacao) return false
             if (g.map { p.travas[it] }.filter { it > 0 }.toSet().size > 1) return false
+            // parada travada como última: no máximo uma por carro, e no fim
+            val u = g.filter { p.ultimas[it] }
+            if (u.size > 1 || (u.size == 1 && g.last() != u[0])) return false
         }
         for (c in 1..p.carros) {
             val comTrava = grupos.count { g -> g.any { p.travas[it] == c } }
@@ -138,14 +232,23 @@ class OtimizadorTest {
             assertTrue(r.paradas.isNotEmpty())
             assertTrue(r.paradas.sumOf { p.pessoas[it] } <= p.lotacao)
             for (i in r.paradas) if (p.travas[i] > 0) assertEquals(p.travas[i], r.carro)
-            assertEquals(Otimizador.custoRota(p.d, r.paradas), r.metros, 1e-6)
+            for (i in r.paradas) if (p.ultimas[i]) assertEquals("parada $i travada como última", i, r.paradas.last())
+            assertEquals(Otimizador.custo(p, r.paradas), r.metros, 1e-6)
         }
         assertEquals(s.rotas.sumOf { it.metros }, s.metros, 1e-6)
     }
 
     @Test
-    fun exatoIgualAForcaBrutaAte8Paradas() {
-        val rnd = Random(42)
+    fun exatoIgualAForcaBrutaAte8Paradas() = compararComForcaBruta(semente = 42, comUltimas = false, destino = false)
+
+    @Test
+    fun ultimaParadaIgualAForcaBrutaAte8Paradas() = compararComForcaBruta(semente = 43, comUltimas = true, destino = false)
+
+    @Test
+    fun mesmoDestinoIgualAForcaBrutaAte8Paradas() = compararComForcaBruta(semente = 44, comUltimas = false, destino = true)
+
+    private fun compararComForcaBruta(semente: Long, comUltimas: Boolean, destino: Boolean) {
+        val rnd = Random(semente)
         var casos = 0
         for (n in 1..8) {
             val repeticoes = if (n <= 6) 12 else 4
@@ -155,7 +258,8 @@ class OtimizadorTest {
                 val carros = 1 + rnd.nextInt(minOf(n, 3))
                 val lotacao = maxOf(pessoas.max(), (pessoas.sum() + carros - 1) / carros + rnd.nextInt(2))
                 val travas = IntArray(n) { if (rnd.nextInt(5) == 0) 1 + rnd.nextInt(carros) else 0 }
-                val p = Problema(d, pessoas, carros, lotacao, travas)
+                val ultimas = BooleanArray(n) { comUltimas && rnd.nextInt(4) == 0 }
+                val p = Problema(d, pessoas, carros, lotacao, travas, ultimas, destino)
                 val esperado = forcaBruta(p)
                 val r = try { Otimizador.resolver(p) } catch (e: ProblemaInvalido) {
                     // só pode recusar se a força bruta também não achou solução
@@ -164,7 +268,7 @@ class OtimizadorTest {
                 }
                 assertTrue(r.exato)
                 val obtido = r.solucoes.map { it.metros }
-                assertEquals("n=$n carros=$carros lotação=$lotacao pessoas=${pessoas.toList()} travas=${travas.toList()}", esperado.size, obtido.size)
+                assertEquals("n=$n carros=$carros lotação=$lotacao pessoas=${pessoas.toList()} travas=${travas.toList()} últimas=${ultimas.toList()}", esperado.size, obtido.size)
                 for (i in esperado.indices) assertEquals("alternativa ${i + 1} (n=$n)", esperado[i], obtido[i], 0.05)
                 r.solucoes.forEach { conferirSolucao(p, it) }
                 casos++

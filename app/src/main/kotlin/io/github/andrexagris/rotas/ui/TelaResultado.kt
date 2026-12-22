@@ -74,7 +74,7 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
     val cores = sol.rotas.associate { it.carro to corCarro(it.carro) }
     val linhas = sol.rotas.mapIndexed { i, r -> Linha(calculo.trajetos[alt][i], cores[r.carro]!!) }
     val marcadores = buildList {
-        add(Marcador(aberta.x(calculo.partida.lon), aberta.y(calculo.partida.lat), "P", OdTema.cores.primaria.cor, partida = true))
+        add(Marcador(aberta.x(calculo.partida.lon), aberta.y(calculo.partida.lat), if (calculo.modo.destino) "D" else "P", OdTema.cores.primaria.cor, partida = true))
         for (r in sol.rotas) r.paradas.forEachIndexed { k, i ->
             val p = calculo.paradas[i]
             add(Marcador(aberta.x(p.lon), aberta.y(p.lat), "${k + 1}", cores[r.carro]!!))
@@ -112,13 +112,13 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
                         Text(Texto.distancia(sol.metros), style = OdTema.tipografia.leituraDestaque, color = OdTema.cores.texto)
                         val n = sol.rotas.size
                         Text(
-                            if (calculo.entrega) "Um carro, ${calculo.paradas.size} paradas" else "$n ${if (n == 1) "carro" else "carros"}, saindo de ${calculo.partida.titulo}",
+                            if (calculo.entrega) "Um carro, ${calculo.paradas.size} paradas" else "$n ${if (n == 1) "carro" else "carros"}, ${if (calculo.modo.destino) "chegando a" else "saindo de"} ${calculo.partida.titulo}",
                             style = OdTema.tipografia.ui, color = OdTema.cores.texto2,
                         )
                     }
                 }
                 items(sol.rotas, key = { "carro-${it.carro}-$alt" }) { r ->
-                    CartaoCarro(r.carro, cores[r.carro]!!, r.paradas.map { calculo.paradas[it] }, r.metros, calculo.entrega, travaAtual,
+                    CartaoCarro(r.carro, cores[r.carro]!!, r.paradas.map { calculo.paradas[it] }, r.metros, calculo.modo, travaAtual,
                         aoCopiar = {
                             copiar(contexto, r.paradas.joinToString("\n") { enderecoParaColar(aberta, calculo.paradas[it]) })
                             toasts.mostrar("Endereços do carro ${r.carro} copiados, em ordem.")
@@ -145,9 +145,10 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
 
 @Composable
 private fun CartaoCarro(
-    carro: Int, cor: Color, paradas: List<Parada>, metros: Double, entrega: Boolean, travaAtual: Map<Long, Int>,
+    carro: Int, cor: Color, paradas: List<Parada>, metros: Double, modo: io.github.andrexagris.rotas.Modo, travaAtual: Map<Long, Int>,
     aoCopiar: () -> Unit, aoTravar: (Parada, Int) -> Unit, mostrarCarro: Boolean,
 ) {
+    val entrega = modo.entrega
     val c = OdTema.cores
     Column(
         Modifier.fillMaxWidth().background(c.superficie, RoundedCornerShape(OdRaios.painel)).padding(vertical = OdEspacos.e3),
@@ -166,7 +167,7 @@ private fun CartaoCarro(
             val travada = (travaAtual[p.id] ?: p.trava) == carro
             val sub = buildList {
                 if (p.nome.isNotBlank()) add(p.endereco)
-                if (!entrega) add(if (p.pessoas == 1) "desce 1 pessoa" else "descem ${p.pessoas} pessoas")
+                if (!entrega) add(modo.pessoasNaParada(p.pessoas))
             }.joinToString(" · ")
             LinhaLista(p.titulo, subtitulo = sub.ifBlank { null }, inicio = { Selo("${k + 1}", cor) }) {
                 if (!entrega) OdBotaoIcone(

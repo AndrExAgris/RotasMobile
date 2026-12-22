@@ -78,11 +78,14 @@ class Calculo(
     val resultado: Resultado,
     /** trajetos[solução][rota] = pontos x, y do caminho inteiro do carro */
     val trajetos: List<List<FloatArray>>,
-    val entrega: Boolean,
-)
+    val modo: Modo,
+) {
+    val entrega get() = modo.entrega
+}
 
-data class Configuracao(val lotacaoPadrao: Int, val lotacao: Int, val carrosManual: Int, val entrega: Boolean) {
+data class Configuracao(val lotacaoPadrao: Int, val lotacao: Int, val carrosManual: Int, val modo: Modo) {
     val lotacaoAtual get() = if (lotacao > 0) lotacao else lotacaoPadrao
+    val entrega get() = modo.entrega
 }
 
 class Modelo(app: Application) : AndroidViewModel(app) {
@@ -120,7 +123,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun lerConfig() = Configuracao(ajustes.lotacaoPadrao, ajustes.lotacao, ajustes.carros, ajustes.modoEntrega)
+    private fun lerConfig() = Configuracao(ajustes.lotacaoPadrao, ajustes.lotacao, ajustes.carros, Modo.de(ajustes.modo))
 
     // ---------------- Cidades ----------------
 
@@ -289,7 +292,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     // ---------------- Carros e lotação ----------------
 
     fun mudarConfig(c: Configuracao) {
-        ajustes.lotacaoPadrao = c.lotacaoPadrao; ajustes.lotacao = c.lotacao; ajustes.carros = c.carrosManual; ajustes.modoEntrega = c.entrega
+        ajustes.lotacaoPadrao = c.lotacaoPadrao; ajustes.lotacao = c.lotacao; ajustes.carros = c.carrosManual; ajustes.modo = c.modo.chave
         _config.value = c
         _calculo.value = null
     }
@@ -309,7 +312,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     /** Calcula a ordem e a divisão. Devolve uma mensagem de erro, ou null se deu certo. */
     suspend fun calcular(): String? {
         val ab = _aberta.value ?: return "Prepare uma cidade primeiro."
-        val partida = partida ?: return "Escolha o ponto de partida."
+        val partida = partida ?: return if (_config.value.modo.destino) "Escolha o destino." else "Escolha o ponto de partida."
         val lista = paradas
         if (lista.isEmpty()) return "Adicione pelo menos uma parada."
         val cfg = _config.value
@@ -321,7 +324,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
                 for ((i, p) in (listOf(partida) + lista).withIndex()) {
                     val e = Encaixador.encaixar(c, c.projecao.x(p.lon), c.projecao.y(p.lat))
                     if (e == null || e.distancia > 2000) {
-                        val quem = if (i == 0) "O ponto de partida" else "A parada \"${p.titulo}\""
+                        val quem = if (i == 0) (if (cfg.modo.destino) "O destino" else "O ponto de partida") else "A parada \"${p.titulo}\""
                         return@withContext "$quem está fora do mapa de ${ab.salva.nome}. Ajuste o pino."
                     }
                     pontos.add(e)
@@ -331,22 +334,19 @@ class Modelo(app: Application) : AndroidViewModel(app) {
                 val problema = if (cfg.entrega) Problema(m.d, IntArray(lista.size) { 1 }, 1, Int.MAX_VALUE)
                 else Problema(
                     m.d, IntArray(lista.size) { lista[it].pessoas }, carrosEmUso(lista, cfg), cfg.lotacaoAtual,
-                    IntArray(lista.size) { lista[it].trava },
+                    IntArray(lista.size) { lista[it].trava }, destino = cfg.modo.destino,
                 )
                 val r = try { Otimizador.resolver(problema) } catch (e: ProblemaInvalido) { return@withContext e.message }
                 val trajetos = r.solucoes.map { s ->
                     s.rotas.map { rota ->
+                        // pontos na ordem do trajeto: partida → paradas, ou paradas → destino
+                        val nos = if (problema.destino) rota.paradas.map { it + 1 } + 0 else listOf(0) + rota.paradas.map { it + 1 }
                         val pts = ArrayList<Float>()
-                        var ant = 0
-                        for (i in rota.paradas) {
-                            val g = dist.geometria(m.caminho(ant, i + 1)!!)
-                            g.forEach { pts.add(it) }
-                            ant = i + 1
-                        }
+                        for (k in 0 until nos.size - 1) dist.geometria(m.caminho(nos[k], nos[k + 1])!!).forEach { pts.add(it) }
                         pts.toFloatArray()
                     }
                 }
-                _calculo.value = Calculo(partida, lista, r, trajetos, cfg.entrega)
+                _calculo.value = Calculo(partida, lista, r, trajetos, cfg.modo)
                 null
             }
         } finally {

@@ -47,6 +47,7 @@ import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.opendesign.OdTituloSecao
 import io.github.andrexagris.rotas.CidadeAberta
 import io.github.andrexagris.rotas.Modelo
+import io.github.andrexagris.rotas.Modo
 import io.github.andrexagris.rotas.dados.Parada
 import io.github.andrexagris.rotas.mapa.CameraMapa
 import io.github.andrexagris.rotas.mapa.Mapa
@@ -76,7 +77,7 @@ fun TelaInicio(
     val corPartida = OdTema.cores.primaria.cor
     val corParada = OdTema.cores.secundaria.cor
     val marcadores = buildList {
-        partida?.let { add(Marcador(aberta.x(it.lon), aberta.y(it.lat), "P", corPartida, partida = true)) }
+        partida?.let { add(Marcador(aberta.x(it.lon), aberta.y(it.lat), if (config.modo.destino) "D" else "P", corPartida, partida = true)) }
         paradas.forEachIndexed { i, p -> add(Marcador(aberta.x(p.lon), aberta.y(p.lat), "${i + 1}", corParada)) }
     }
 
@@ -115,13 +116,13 @@ fun TelaInicio(
             ) {
                 item("partida") {
                     Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
-                        OdTituloSecao("Partida")
+                        OdTituloSecao(config.modo.tituloPonto)
                         if (partida == null) {
-                            OdBotao("Escolher ponto de partida", { aoEscolher(Objetivo.Partida) }, Modifier.fillMaxWidth(), OdTipoBotao.Secundario, icone = Icones.Bandeira)
+                            OdBotao(config.modo.botaoEscolherPonto, { aoEscolher(Objetivo.Partida) }, Modifier.fillMaxWidth(), OdTipoBotao.Secundario, icone = Icones.Bandeira)
                         } else Bloco {
                             LinhaLista(
                                 partida.titulo, subtitulo = partida.endereco.takeIf { partida.nome.isNotBlank() },
-                                aoClicar = { folha = partida }, inicio = { Selo("P", corPartida, quadrado = true) },
+                                aoClicar = { folha = partida }, inicio = { Selo(if (config.modo.destino) "D" else "P", corPartida, quadrado = true) },
                             )
                         }
                     }
@@ -155,8 +156,8 @@ fun TelaInicio(
                 verticalArrangement = Arrangement.spacedBy(OdEspacos.e2),
             ) {
                 val falta = when {
-                    partida == null && paradas.isEmpty() -> "Escolha a partida e adicione as paradas."
-                    partida == null -> "Falta escolher o ponto de partida."
+                    partida == null && paradas.isEmpty() -> "Escolha ${config.modo.oPonto} e adicione as paradas."
+                    partida == null -> config.modo.faltaPonto
                     paradas.isEmpty() -> "Adicione pelo menos uma parada."
                     else -> null
                 }
@@ -195,7 +196,7 @@ fun TelaInicio(
         }
     }
 
-    editar?.let { p -> DialogoEditarParada(p, config.entrega, aoFechar = { editar = null }) { modelo.atualizarParada(it); editar = null } }
+    editar?.let { p -> DialogoEditarParada(p, config.modo, aoFechar = { editar = null }) { modelo.atualizarParada(it); editar = null } }
 
     if (confirmarLimpar) OdDialogo(
         "Limpar as ${paradas.size} paradas?", "A partida continua. Você pode desfazer logo em seguida.", "Limpar",
@@ -209,7 +210,7 @@ fun TelaInicio(
 }
 
 @Composable
-private fun DialogoEditarParada(p: Parada, entrega: Boolean, aoFechar: () -> Unit, aoSalvar: (Parada) -> Unit) {
+private fun DialogoEditarParada(p: Parada, modo: Modo, aoFechar: () -> Unit, aoSalvar: (Parada) -> Unit) {
     var nome by remember { mutableStateOf(p.nome) }
     var n by remember { mutableIntStateOf(p.pessoas) }
     OdDialogo(
@@ -217,7 +218,7 @@ private fun DialogoEditarParada(p: Parada, entrega: Boolean, aoFechar: () -> Uni
         aoConfirmar = { aoSalvar(p.copy(nome = nome.trim(), pessoas = n)) }, aoFechar = aoFechar,
     ) {
         CampoTexto(nome, { nome = it }, "Nome (opcional)", exemplo = p.endereco)
-        if (!p.partida && !entrega) OdLinhaContador("Pessoas que descem aqui", n, { n = it }, min = 1, max = 20, passoSegurar = 1)
+        if (!p.partida && !modo.entrega) OdLinhaContador(modo.pessoasAqui, n, { n = it }, min = 1, max = 20, passoSegurar = 1)
     }
 }
 
@@ -228,7 +229,7 @@ private fun ControlesCarros(modelo: Modelo, paradas: List<Parada>) {
     val total = paradas.sumOf { it.pessoas }
     Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
         OdTituloSecao("Carros")
-        OdSegmentado(listOf(false to "Grupo", true to "Entrega"), cfg.entrega, { modelo.mudarConfig(cfg.copy(entrega = it)) })
+        OdSegmentado(Modo.entries.map { it to it.nome }, cfg.modo, { modelo.mudarConfig(cfg.copy(modo = it)) })
         Bloco {
             Column(Modifier.padding(horizontal = OdEspacos.e3), verticalArrangement = Arrangement.spacedBy(OdEspacos.e1)) {
                 if (cfg.entrega) {

@@ -10,14 +10,23 @@ data class Solucao(val rotas: List<RotaCarro>, val metros: Double)
 data class Resultado(val solucoes: List<Solucao>, val exato: Boolean)
 
 /**
- * O problema: n paradas, cada uma com quantas pessoas descem, k carros iguais com a mesma lotação, partindo
- * todos do ponto 0 e sem voltar. Objetivo: menor distância total somada.
+ * O problema: n paradas, cada uma com quantas pessoas descem (ou sobem), k carros iguais com a mesma lotação.
+ * Objetivo: menor distância total somada.
  *
- * @param d matriz (n+1)×(n+1): índice 0 = partida, i+1 = parada i.
+ * - Mesma partida (`destino = false`): todos os carros saem do ponto 0 e não voltam.
+ * - Mesmo destino (`destino = true`): cada carro começa na primeira parada dele e termina no ponto 0.
+ *
+ * @param d matriz (n+1)×(n+1): índice 0 = partida ou destino, i+1 = parada i. d[a][b] = de a para b.
  * @param pessoas pessoas de cada parada.
  * @param travas 0 = livre; c (1..k) = a parada tem que ir no carro c.
+ * @param ultimas true = o carro que tiver essa parada termina nela (só no modo de mesma partida).
  */
-class Problema(val d: Array<DoubleArray>, val pessoas: IntArray, val carros: Int, val lotacao: Int, val travas: IntArray = IntArray(pessoas.size)) {
+class Problema(
+    val d: Array<DoubleArray>, val pessoas: IntArray, val carros: Int, val lotacao: Int,
+    val travas: IntArray = IntArray(pessoas.size),
+    val ultimas: BooleanArray = BooleanArray(pessoas.size),
+    val destino: Boolean = false,
+) {
     val n get() = pessoas.size
 }
 
@@ -44,12 +53,40 @@ object Otimizador {
             if (soma > p.lotacao) throw ProblemaInvalido("As paradas travadas no carro $c somam $soma pessoas, mais do que a lotação (${p.lotacao}).")
         }
         if (p.travas.any { it > p.carros }) throw ProblemaInvalido("Há parada travada num carro que não existe mais. Destrave ou aumente o número de carros.")
+        if (p.destino && p.ultimas.any { it }) throw ProblemaInvalido("No modo de mesmo destino todos terminam no destino: não há parada travada como última.")
+        val nUltimas = p.ultimas.count { it }
+        if (nUltimas > p.carros) {
+            throw ProblemaInvalido("São $nUltimas paradas travadas como última e só ${p.carros} ${if (p.carros == 1) "carro" else "carros"}. Cada carro termina numa parada só.")
+        }
+        for (c in 1..p.carros) {
+            if (p.pessoas.indices.count { p.ultimas[it] && p.travas[it] == c } > 1) {
+                throw ProblemaInvalido("O carro $c tem duas paradas travadas como última. Ele só pode terminar numa.")
+            }
+        }
         for (i in 0..n) for (j in 0..n) if (p.d[i][j].isInfinite()) throw ProblemaInvalido("Não há caminho de carro entre dois pontos. Ajuste o pino da parada.")
     }
 
     fun resolver(p: Problema, semente: Long = 1): Resultado {
         validar(p)
+        if (p.destino) {
+            // Mesmo destino = mesma partida com a direção invertida: na matriz transposta, o caminho
+            // 0 → a → b → c custa d[a][0] + d[b][a] + d[c][b], que é o trajeto real c → b → a → destino.
+            val dt = Array(p.n + 1) { i -> DoubleArray(p.n + 1) { j -> p.d[j][i] } }
+            val inv = Problema(dt, p.pessoas, p.carros, p.lotacao, p.travas)
+            val r = if (p.n <= LIMITE_EXATO) Resultado(exato(inv), true) else Resultado(aproximado(inv, semente), false)
+            return Resultado(r.solucoes.map { s -> s.copy(rotas = s.rotas.map { it.copy(paradas = it.paradas.reversed()) }) }, r.exato)
+        }
         return if (p.n <= LIMITE_EXATO) Resultado(exato(p), true) else Resultado(aproximado(p, semente), false)
+    }
+
+    /** Distância de um carro, na direção do problema (saindo do ponto 0 ou chegando nele). */
+    fun custo(p: Problema, ordem: List<Int>): Double = if (p.destino) custoRotaDestino(p.d, ordem) else custoRota(p.d, ordem)
+
+    fun custoRotaDestino(d: Array<DoubleArray>, ordem: List<Int>): Double {
+        if (ordem.isEmpty()) return 0.0
+        var c = 0.0
+        for (i in 0 until ordem.size - 1) c += d[ordem[i] + 1][ordem[i + 1] + 1]
+        return c + d[ordem.last() + 1][0]
     }
 
     // ---------------- Exato ----------------
@@ -63,10 +100,13 @@ object Otimizador {
         val hk = FloatArray(total * n * 3) { INF }
         val hkPrevJ = ByteArray(total * n * 3)
         val hkPrevR = ByteArray(total * n * 3)
+        var ultimaMask = 0
+        for (i in 0 until n) if (p.ultimas[i]) ultimaMask = ultimaMask or (1 shl i)
         for (j in 0 until n) { val e = ((1 shl j) * n + j) * 3; hk[e] = p.d[0][j + 1].toFloat(); hkPrevJ[e] = -1 }
         for (mask in 1 until total) {
             for (j in 0 until n) {
                 if (mask and (1 shl j) == 0) continue
+                if (ultimaMask and (1 shl j) != 0) continue // a última parada não segue para outra
                 val base = (mask * n + j) * 3
                 if (hk[base] == INF) continue
                 for (k in 0 until n) {
@@ -89,8 +129,11 @@ object Otimizador {
         val pcJ = ByteArray(total * 3); val pcR = ByteArray(total * 3)
         for (mask in 1 until total) {
             val b = mask * 3
+            val u = mask and ultimaMask
+            if (Integer.bitCount(u) > 1) continue // duas "últimas" no mesmo carro: impossível
             for (j in 0 until n) {
                 if (mask and (1 shl j) == 0) continue
+                if (u != 0 && u != (1 shl j)) continue // com uma "última" no grupo, o caminho termina nela
                 for (r in 0 until 3) {
                     val v = hk[(mask * n + j) * 3 + r]
                     if (v == INF || v >= pc[b + 2]) break
@@ -107,6 +150,7 @@ object Otimizador {
         for (i in 0 until n) if (p.travas[i] > 0) travaMask[p.travas[i]] = travaMask[p.travas[i]] or (1 shl i)
         val valido = BooleanArray(total) { mask ->
             if (mask == 0 || pessoasMask[mask] > p.lotacao) return@BooleanArray false
+            if (Integer.bitCount(mask and ultimaMask) > 1) return@BooleanArray false
             var labels = 0
             for (c in 1..p.carros) {
                 val t = travaMask[c]
@@ -250,13 +294,25 @@ object Otimizador {
     private fun construir(p: Problema, rnd: Random, aleatorio: Boolean): List<MutableList<Int>>? {
         val n = p.n; val k = p.carros
         val rotas = List(k) { ArrayList<Int>() }
+        val fim = IntArray(k) { -1 } // parada travada como última de cada carro
         val carga = IntArray(k)
         val livre = BooleanArray(n) { true }
         // travadas primeiro, cada uma no seu carro
-        for (i in 0 until n) if (p.travas[i] > 0) { rotas[p.travas[i] - 1].add(i); carga[p.travas[i] - 1] += p.pessoas[i]; livre[i] = false }
+        for (i in 0 until n) if (p.travas[i] > 0) {
+            val c = p.travas[i] - 1
+            if (p.ultimas[i]) fim[c] = i else rotas[c].add(i)
+            carga[c] += p.pessoas[i]; livre[i] = false
+        }
+        // "últimas" sem carro: cada uma num carro que ainda não tem fim
+        for (i in 0 until n) if (p.ultimas[i] && livre[i]) {
+            val cands = (0 until k).filter { fim[it] < 0 && carga[it] + p.pessoas[i] <= p.lotacao }
+            if (cands.isEmpty()) return null
+            val c = if (aleatorio) cands[rnd.nextInt(cands.size)] else cands[0]
+            fim[c] = i; carga[c] += p.pessoas[i]; livre[i] = false
+        }
         var restantes = livre.count { it }
         for (c in 0 until k) {
-            val vaziosDepois = (c + 1 until k).count { rotas[it].isEmpty() }
+            val vaziosDepois = (c + 1 until k).count { rotas[it].isEmpty() && fim[it] < 0 }
             while (restantes > vaziosDepois) {
                 val ultimo = rotas[c].lastOrNull()?.let { it + 1 } ?: 0
                 val cands = (0 until n).filter { livre[it] && carga[c] + p.pessoas[it] <= p.lotacao }
@@ -276,6 +332,7 @@ object Otimizador {
                 rotas[c].add(i); carga[c] += p.pessoas[i]; livre[i] = false
             }
         }
+        for (c in 0 until k) if (fim[c] >= 0) rotas[c].add(fim[c])
         if (rotas.any { it.isEmpty() }) return null
         return rotas
     }
@@ -285,29 +342,35 @@ object Otimizador {
         var voltas = 0
         while (melhorou && voltas++ < 50) {
             melhorou = false
-            for (r in rotas) if (otimizarRota(p.d, r)) melhorou = true
+            for (r in rotas) if (otimizarRota(p.d, r, temFim(p, r))) melhorou = true
             if (moverEntreCarros(p, rotas)) melhorou = true
         }
     }
 
-    /** 2-opt e Or-opt num caminho aberto (custos assimétricos: o custo é recalculado inteiro). */
-    fun otimizarRota(d: Array<DoubleArray>, r: MutableList<Int>): Boolean {
+    private fun temFim(p: Problema, r: List<Int>) = r.isNotEmpty() && p.ultimas[r.last()]
+
+    /**
+     * 2-opt e Or-opt num caminho aberto (custos assimétricos: o custo é recalculado inteiro).
+     * Com [fimFixo], a última parada não sai do lugar.
+     */
+    fun otimizarRota(d: Array<DoubleArray>, r: MutableList<Int>, fimFixo: Boolean = false): Boolean {
         var algum = false
         var melhorou = true
         while (melhorou) {
             melhorou = false
             val atual = custoRota(d, r)
+            val m = if (fimFixo) r.size - 1 else r.size
             // 2-opt: inverte o trecho i..j
-            loop@ for (i in 0 until r.size - 1) for (j in i + 1 until r.size) {
+            loop@ for (i in 0 until m - 1) for (j in i + 1 until m) {
                 val novo = ArrayList(r); novo.subList(i, j + 1).reverse()
                 if (custoRota(d, novo) < atual - 1e-6) { r.clear(); r.addAll(novo); melhorou = true; algum = true; break@loop }
             }
             if (melhorou) continue
             // Or-opt: move um bloco de 1 a 3 paradas para outra posição
-            loop@ for (tam in 1..3) for (i in 0..r.size - tam) {
+            loop@ for (tam in 1..3) for (i in 0..m - tam) {
                 val bloco = r.subList(i, i + tam).toList()
                 val resto = ArrayList(r); repeat(tam) { resto.removeAt(i) }
-                for (pos in 0..resto.size) {
+                for (pos in 0..m - tam) {
                     if (pos == i) continue
                     val novo = ArrayList(resto); novo.addAll(pos, bloco)
                     if (custoRota(d, novo) < atual - 1e-6) { r.clear(); r.addAll(novo); melhorou = true; algum = true; break@loop }
@@ -325,12 +388,13 @@ object Otimizador {
             var i = 0
             while (i < rotas[a].size) {
                 val s = rotas[a][i]
-                if (p.travas[s] > 0 || rotas[a].size == 1 || carga[b] + p.pessoas[s] > p.lotacao) { i++; continue }
+                if (p.travas[s] > 0 || p.ultimas[s] || rotas[a].size == 1 || carga[b] + p.pessoas[s] > p.lotacao) { i++; continue }
                 val antes = custoRota(p.d, rotas[a]) + custoRota(p.d, rotas[b])
                 val semA = ArrayList(rotas[a]).apply { removeAt(i) }
                 var melhorPos = -1; var melhorCusto = antes - 1e-6
                 val cA = custoRota(p.d, semA)
-                for (pos in 0..rotas[b].size) {
+                val ultimaPos = rotas[b].size - (if (temFim(p, rotas[b])) 1 else 0)
+                for (pos in 0..ultimaPos) {
                     val comB = ArrayList(rotas[b]).apply { add(pos, s) }
                     val c = cA + custoRota(p.d, comB)
                     if (c < melhorCusto) { melhorCusto = c; melhorPos = pos }
