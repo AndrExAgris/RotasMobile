@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pino de mapa com uma linha pontilhada saindo dele (zona segura: círculo de 66 dp no centro de 108). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- linha pontilhada da rota -->
+    <path android:strokeColor="#FFFF996B" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M48,74 L56,74 M64,74 L70,74 M74,71 L77,66 M78,59 L78,53" />
+    <!-- ponto de chegada -->
+    <path android:fillColor="#FFFF996B" android:pathData="M78,44 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <!-- pino -->
+    <path android:fillColor="#FFE85D02"
+        android:pathData="M40,28 C29.5,28 22,35.6 22,45.5 C22,57 40,76 40,76 C40,76 58,57 58,45.5 C58,35.6 50.5,28 40,28 Z" />
+    <path android:fillColor="#FF1E1E1E" android:pathData="M40,45 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+</vector>

@@ -1,0 +1,9 @@
+<resources>
+    <style name="Tema.Rotas" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fundo</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="fundo">#FF161616</color>
+    <color name="icone_fundo">#FF1E1E1E</color>
+</resources>
