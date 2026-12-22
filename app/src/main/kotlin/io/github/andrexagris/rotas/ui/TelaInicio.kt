@@ -1,5 +1,15 @@
 package io.github.andrexagris.rotas.ui
 
+import androidx.compose.material3.Text
+
+import io.github.andrexagris.opendesign.OdRaios
+
+import io.github.andrexagris.opendesign.OdQuadroIcone
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.compose.foundation.layout.Row
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +72,8 @@ fun TelaInicio(
     barra: @Composable () -> Unit,
     aoEscolher: (Objetivo) -> Unit,
     aoVerResultado: () -> Unit,
+    aoNovoCalculo: () -> Unit,
+    aoTrocarModo: () -> Unit,
 ) {
     val todas by modelo.paradasTodas.collectAsState()
     val config by modelo.config.collectAsState()
@@ -73,6 +85,7 @@ fun TelaInicio(
     var folha by remember { mutableStateOf<Parada?>(null) }
     var editar by remember { mutableStateOf<Parada?>(null) }
     var confirmarLimpar by remember { mutableStateOf(false) }
+    var confirmarNovo by remember { mutableStateOf(false) }
 
     val corPartida = OdTema.cores.primaria.cor
     val corParada = OdTema.cores.secundaria.cor
@@ -96,6 +109,7 @@ fun TelaInicio(
         aberta.salva.nome, toasts = toasts, barraInferior = barra,
         acoes = {
             if (paradas.isNotEmpty()) OdBotaoIcone(OdIcones.Lixeira, "Limpar paradas", { confirmarLimpar = true })
+            OdBotaoIcone(OdIcones.Somar, "Novo cálculo", { if (partida == null && paradas.isEmpty()) aoNovoCalculo() else confirmarNovo = true })
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -114,6 +128,9 @@ fun TelaInicio(
                 contentPadding = PaddingValues(horizontal = OdEspacos.e4, vertical = OdEspacos.e3),
                 verticalArrangement = Arrangement.spacedBy(OdEspacos.e3),
             ) {
+                item("modo") {
+                    LinhaModo(config.modo, aoTrocarModo)
+                }
                 item("partida") {
                     Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
                         OdTituloSecao(config.modo.tituloPonto)
@@ -147,7 +164,7 @@ fun TelaInicio(
                         OdBotao("Adicionar parada", { aoEscolher(Objetivo.NovaParada) }, Modifier.fillMaxWidth(), if (partida == null) OdTipoBotao.Contornado else OdTipoBotao.Secundario, icone = OdIcones.Somar)
                     }
                 }
-                if (paradas.isNotEmpty()) item("carros") {
+                if (paradas.isNotEmpty() && !config.entrega) item("carros") {
                     ControlesCarros(modelo, paradas)
                 }
             }
@@ -204,6 +221,17 @@ fun TelaInicio(
 
     editar?.let { p -> DialogoEditarParada(p, config.modo, aoFechar = { editar = null }) { modelo.atualizarParada(it); editar = null } }
 
+    if (confirmarNovo) OdDialogo(
+        "Começar um cálculo novo?", "${config.modo.tituloPonto} e paradas saem da lista. Você pode desfazer logo em seguida.", "Começar",
+        aoConfirmar = {
+            confirmarNovo = false
+            val antes = modelo.novoCalculo()
+            toasts.mostrar("Lista apagada.", acao = "Desfazer", aoAgir = { modelo.restaurarParadas(antes) })
+            aoNovoCalculo()
+        },
+        aoFechar = { confirmarNovo = false },
+    )
+
     if (confirmarLimpar) OdDialogo(
         "Limpar as ${paradas.size} paradas?", "A partida continua. Você pode desfazer logo em seguida.", "Limpar",
         aoConfirmar = {
@@ -235,7 +263,6 @@ private fun ControlesCarros(modelo: Modelo, paradas: List<Parada>) {
     val total = paradas.sumOf { it.pessoas }
     Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
         OdTituloSecao("Carros")
-        OdSegmentado(Modo.entries.map { it to it.nome }, cfg.modo, { modelo.mudarConfig(cfg.copy(modo = it)) })
         Bloco {
             Column(Modifier.padding(horizontal = OdEspacos.e3), verticalArrangement = Arrangement.spacedBy(OdEspacos.e1)) {
                 if (cfg.entrega) {
@@ -256,5 +283,22 @@ private fun ControlesCarros(modelo: Modelo, paradas: List<Parada>) {
                 }
             }
         }
+    }
+}
+
+/** O tipo de cálculo em uso, no topo da lista, com o botão de trocar. */
+@Composable
+fun LinhaModo(modo: Modo, aoTrocar: () -> Unit) {
+    val c = OdTema.cores
+    Row(
+        Modifier.fillMaxWidth().background(c.superficie, RoundedCornerShape(OdRaios.painel)).padding(start = OdEspacos.e3, end = OdEspacos.e1, top = OdEspacos.e2, bottom = OdEspacos.e2),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3),
+    ) {
+        OdQuadroIcone(modo.icone, modo.cor(), 36.dp)
+        Column(Modifier.weight(1f)) {
+            Text("Tipo de cálculo", style = OdTema.tipografia.labelSm, color = c.texto2)
+            Text(modo.nome, style = OdTema.tipografia.titleSm, color = c.texto)
+        }
+        OdBotao("Trocar", aoTrocar, tipo = OdTipoBotao.Terciario, icone = Icones.Trocar)
     }
 }

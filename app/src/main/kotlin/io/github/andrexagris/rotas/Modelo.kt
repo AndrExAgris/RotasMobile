@@ -275,6 +275,13 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         return antes
     }
 
+    /** Começa um cálculo novo: apaga o ponto fixo e as paradas e devolve o que foi apagado, para o Desfazer. */
+    fun novoCalculo(): List<Parada> {
+        val antes = paradasTodas.value.orEmpty()
+        viewModelScope.launch { banco.paradas().limparTudo(); _calculo.value = null }
+        return antes
+    }
+
     fun restaurarParadas(lista: List<Parada>) {
         viewModelScope.launch { lista.forEach { banco.paradas().inserir(it) } }
     }

@@ -45,6 +45,16 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
     var objetivo by remember { mutableStateOf<Objetivo?>(null) }
     var verResultado by remember { mutableStateOf(false) }
     var novaCidade by remember { mutableStateOf(false) }
+    val todas by modelo.paradasTodas.collectAsState()
+    val config by modelo.config.collectAsState()
+    /** Escolha do tipo de cálculo: "novo" (lista vazia ou cálculo novo), "trocar" ou null. */
+    var escolhaModo by rememberSaveable { mutableStateOf<String?>(null) }
+    var conferiuLista by rememberSaveable { mutableStateOf(false) }
+    // ao abrir o app com a lista vazia, começa pela escolha do tipo
+    LaunchedEffect(todas) {
+        val t = todas ?: return@LaunchedEffect
+        if (!conferiuLista) { conferiuLista = true; if (t.isEmpty()) escolhaModo = "novo" }
+    }
 
     // ao terminar a preparação, volta para o Início
     LaunchedEffect(aberta?.salva?.preparadaEm) { if (aberta != null) { novaCidade = false; aba = "inicio" } }
@@ -79,8 +89,18 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
             when (aba) {
                 "mais" -> TelaConfiguracoes(modelo, prefs, aoMudarAparencia, toasts, barra, aoNovaCidade = { novaCidade = true })
                 "lugares" -> TelaLugares(modelo, ab != null, toasts, barra) { objetivo = it }
-                else -> if (ab != null) {
-                    TelaInicio(modelo, ab, toasts, barra, aoEscolher = { objetivo = it }, aoVerResultado = { verResultado = true })
+                else -> if (ab != null && escolhaModo != null) {
+                    val trocando = escolhaModo == "trocar"
+                    if (trocando) BackHandler { escolhaModo = null }
+                    TelaModo(
+                        if (trocando) config.modo else null, toasts, barra,
+                        aoVoltar = if (trocando) ({ escolhaModo = null }) else null,
+                    ) { m -> modelo.mudarConfig(config.copy(modo = m)); escolhaModo = null }
+                } else if (ab != null) {
+                    TelaInicio(
+                        modelo, ab, toasts, barra, aoEscolher = { objetivo = it }, aoVerResultado = { verResultado = true },
+                        aoNovoCalculo = { escolhaModo = "novo" }, aoTrocarModo = { escolhaModo = "trocar" },
+                    )
                 } else OdTelaApp("Rotas", toasts = toasts, barraInferior = barra) { padding ->
                     Column(
                         Modifier.fillMaxSize().padding(padding).padding(OdEspacos.e5),
