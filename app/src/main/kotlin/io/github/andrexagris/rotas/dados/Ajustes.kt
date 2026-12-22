@@ -1,0 +1,39 @@
+package io.github.andrexagris.rotas.dados
+
+import android.content.Context
+
+/** Preferências simples do app (fora a aparência, que o Open Design guarda). */
+class Ajustes(contexto: Context) {
+    private val sp = contexto.getSharedPreferences("rotas", Context.MODE_PRIVATE)
+
+    var cidadeAtiva: Long
+        get() = sp.getLong("cidade", 0)
+        set(v) = sp.edit().putLong("cidade", v).apply()
+
+    var lotacaoPadrao: Int
+        get() = sp.getInt("lotacaoPadrao", 4)
+        set(v) = sp.edit().putInt("lotacaoPadrao", v).apply()
+
+    /** Lotação da lista atual (0 = usar a padrão). */
+    var lotacao: Int
+        get() = sp.getInt("lotacao", 0)
+        set(v) = sp.edit().putInt("lotacao", v).apply()
+
+    /** Carros escolhidos à mão (0 = automático). */
+    var carros: Int
+        get() = sp.getInt("carros", 0)
+        set(v) = sp.edit().putInt("carros", v).apply()
+
+    var modoEntrega: Boolean
+        get() = sp.getBoolean("entrega", false)
+        set(v) = sp.edit().putBoolean("entrega", v).apply()
+
+    fun exportar(): Map<String, Any> = mapOf("lotacaoPadrao" to lotacaoPadrao, "lotacao" to lotacao, "carros" to carros, "entrega" to modoEntrega)
+
+    fun importar(m: Map<String, Any?>) {
+        (m["lotacaoPadrao"] as? Number)?.let { lotacaoPadrao = it.toInt().coerceIn(1, 20) }
+        (m["lotacao"] as? Number)?.let { lotacao = it.toInt().coerceIn(0, 20) }
+        (m["carros"] as? Number)?.let { carros = it.toInt().coerceIn(0, 40) }
+        (m["entrega"] as? Boolean)?.let { modoEntrega = it }
+    }
+}

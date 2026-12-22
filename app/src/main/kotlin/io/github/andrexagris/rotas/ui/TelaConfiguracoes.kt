@@ -1,35 +1,81 @@
 package io.github.andrexagris.rotas.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import io.github.andrexagris.opendesign.OdConteudoAparencia
+import io.github.andrexagris.opendesign.OdDialogo
 import io.github.andrexagris.opendesign.OdEspacos
+import io.github.andrexagris.opendesign.OdFolhaInferior
 import io.github.andrexagris.opendesign.OdGrupoConfig
 import io.github.andrexagris.opendesign.OdIcones
+import io.github.andrexagris.opendesign.OdItemFolha
+import io.github.andrexagris.opendesign.OdLinhaAcao
 import io.github.andrexagris.opendesign.OdLinhaAparencia
+import io.github.andrexagris.opendesign.OdLinhaConfig
+import io.github.andrexagris.opendesign.OdLinhaContador
 import io.github.andrexagris.opendesign.OdLinhaValor
 import io.github.andrexagris.opendesign.OdMedidas
 import io.github.andrexagris.opendesign.OdPreferencias
 import io.github.andrexagris.opendesign.OdTelaApp
+import io.github.andrexagris.opendesign.OdTema
+import io.github.andrexagris.opendesign.OdTipoToast
 import io.github.andrexagris.opendesign.OdToasts
+import io.github.andrexagris.opendesign.odClicavel
 import io.github.andrexagris.rotas.BuildConfig
+import io.github.andrexagris.rotas.Modelo
+import io.github.andrexagris.rotas.dados.CidadeSalva
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 
 @Composable
-fun TelaConfiguracoes(prefs: OdPreferencias, aoMudar: (OdPreferencias) -> Unit, toasts: OdToasts, barra: @Composable () -> Unit) {
+fun TelaConfiguracoes(
+    modelo: Modelo,
+    prefs: OdPreferencias,
+    aoMudar: (OdPreferencias) -> Unit,
+    toasts: OdToasts,
+    barra: @Composable () -> Unit,
+    aoNovaCidade: () -> Unit,
+) {
     var subtela by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(enabled = subtela != null) { subtela = null }
+    val cidades by modelo.cidades.collectAsState()
+    val aberta by modelo.aberta.collectAsState()
+    val cfg by modelo.config.collectAsState()
+    val escopo = rememberCoroutineScope()
+    var folha by remember { mutableStateOf<CidadeSalva?>(null) }
+    var apagar by remember { mutableStateOf<CidadeSalva?>(null) }
+
+    val exportar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) escopo.launch {
+            try { modelo.exportar(uri); toasts.mostrar("Backup salvo.") } catch (e: Exception) { toasts.mostrar(e.message ?: "Não foi possível salvar o backup.", OdTipoToast.Erro) }
+        }
+    }
+    val importar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) escopo.launch {
+            try { toasts.mostrar(modelo.importar(uri)) } catch (e: Exception) { toasts.mostrar(e.message ?: "Não foi possível ler o backup.", OdTipoToast.Erro) }
+        }
+    }
+
     val titulo = when (subtela) { "aparencia" -> "Aparência"; "sobre" -> "Sobre o Rotas"; else -> "Configurações" }
     OdTelaApp(titulo, aoVoltar = subtela?.let { { subtela = null } }, toasts = toasts, barraInferior = barra) { padding ->
         Column(
@@ -42,9 +88,49 @@ fun TelaConfiguracoes(prefs: OdPreferencias, aoMudar: (OdPreferencias) -> Unit, 
                 "sobre" -> ConteudoSobre()
                 else -> {
                     OdGrupoConfig(null) { OdLinhaAparencia(prefs) { subtela = "aparencia" } }
+                    OdGrupoConfig("Cidades preparadas") {
+                        cidades.orEmpty().forEach { c ->
+                            val emUso = aberta?.salva?.id == c.id
+                            OdLinhaConfig(
+                                c.nome, Modifier.odClicavel({ folha = c }),
+                                descricao = "${c.descricao.ifBlank { "Município" }} · ${megabytes(c.bytes)} · ${dataBr(c.preparadaEm)}",
+                                icone = Icones.Mapa,
+                            ) { if (emUso) Text("Em uso", style = OdTema.tipografia.uiPequeno, color = OdTema.cores.primaria.texto) }
+                        }
+                        OdLinhaAcao("Preparar outra cidade", aoNovaCidade, OdIcones.Somar)
+                    }
+                    OdGrupoConfig("Carros") {
+                        Box(Modifier.padding(horizontal = OdEspacos.e4)) {
+                            OdLinhaContador(
+                                "Lotação padrão", cfg.lotacaoPadrao, { modelo.mudarConfig(cfg.copy(lotacaoPadrao = it, lotacao = 0)) },
+                                descricao = "Em cada lista nova", min = 1, max = 20, passoSegurar = 1,
+                            )
+                        }
+                    }
+                    OdGrupoConfig("Backup") {
+                        OdLinhaAcao("Exportar backup", {
+                            exportar.launch("rotas-backup-${SimpleDateFormat("yyyy-MM-dd", LOCALE_BR).format(Date())}.json")
+                        }, Icones.Enviar, descricao = "Lugares salvos, lista de paradas e ajustes")
+                        OdLinhaAcao("Importar backup", { importar.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, Icones.Baixar)
+                    }
                     OdGrupoConfig(null) { OdLinhaValor("Sobre o Rotas", BuildConfig.VERSION_NAME, { subtela = "sobre" }, icone = OdIcones.Info) }
                 }
             }
         }
+    }
+
+    folha?.let { c ->
+        val emUso = aberta?.salva?.id == c.id
+        OdFolhaInferior({ folha = null }, titulo = c.nome, descricao = "Preparada em ${dataBr(c.preparadaEm)} · ${megabytes(c.bytes)}") {
+            if (!emUso) OdItemFolha("Usar esta cidade", Icones.Mapa) { folha = null; modelo.abrir(c) }
+            OdItemFolha("Atualizar (baixar de novo)", OdIcones.Refazer) { folha = null; modelo.preparar(modelo.pedidoAtualizar(c)) }
+            OdItemFolha("Apagar", OdIcones.Lixeira) { folha = null; apagar = c }
+        }
+    }
+    apagar?.let { c ->
+        OdDialogo(
+            "Apagar o mapa de ${c.nome}?", "Para usar a cidade de novo, será preciso baixar o mapa outra vez. Lugares e paradas continuam salvos.",
+            "Apagar", aoConfirmar = { apagar = null; modelo.apagarCidade(c) }, aoFechar = { apagar = null }, destrutivo = true,
+        )
     }
 }

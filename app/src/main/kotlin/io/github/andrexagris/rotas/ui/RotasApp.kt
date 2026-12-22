@@ -1,24 +1,55 @@
 package io.github.andrexagris.rotas.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.andrexagris.opendesign.OdBarraInferior
+import io.github.andrexagris.opendesign.OdBotao
 import io.github.andrexagris.opendesign.OdDestino
+import io.github.andrexagris.opendesign.OdEspacos
 import io.github.andrexagris.opendesign.OdIcones
 import io.github.andrexagris.opendesign.OdPreferencias
 import io.github.andrexagris.opendesign.OdTelaApp
-import io.github.andrexagris.opendesign.OdVazio
+import io.github.andrexagris.opendesign.OdTema
+import io.github.andrexagris.opendesign.OdTipoBotao
 import io.github.andrexagris.opendesign.rememberOdToasts
+import io.github.andrexagris.rotas.Modelo
 
 @Composable
 fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) {
-    var aba by rememberSaveable { mutableStateOf("inicio") }
+    val modelo: Modelo = viewModel()
     val toasts = rememberOdToasts()
-    BackHandler(enabled = aba != "inicio") { aba = "inicio" }
+    val cidades by modelo.cidades.collectAsState()
+    val aberta by modelo.aberta.collectAsState()
+    val abrindo by modelo.abrindo.collectAsState()
+    val erroAbrir by modelo.erroAbrir.collectAsState()
+    val preparo by modelo.preparo.collectAsState()
+    val calculo by modelo.calculo.collectAsState()
+
+    var aba by rememberSaveable { mutableStateOf("inicio") }
+    var objetivo by remember { mutableStateOf<Objetivo?>(null) }
+    var verResultado by remember { mutableStateOf(false) }
+    var novaCidade by remember { mutableStateOf(false) }
+
+    // ao terminar a preparação, volta para o Início
+    LaunchedEffect(aberta?.salva?.preparadaEm) { if (aberta != null) { novaCidade = false; aba = "inicio" } }
+    LaunchedEffect(calculo) { if (calculo == null) verResultado = false }
+
     val barra = @Composable {
         OdBarraInferior(
             listOf(
@@ -29,13 +60,47 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
             aba, { aba = it },
         )
     }
-    when (aba) {
-        "mais" -> TelaConfiguracoes(prefs, aoMudarAparencia, toasts, barra)
-        "lugares" -> OdTelaApp("Lugares salvos", toasts = toasts, barraInferior = barra) {
-            OdVazio(OdIcones.Estrela, "Nenhum lugar salvo", "Salve uma parada para usá-la de novo com um toque.")
+
+    val lista = cidades ?: return // ainda lendo o banco
+    val p = preparo
+    val ab = aberta
+    val obj = objetivo
+    val calc = calculo
+    when {
+        p != null -> TelaPreparo(p, modelo, toasts, aoDesistir = { })
+        lista.isEmpty() || novaCidade -> TelaCidade(modelo, toasts, primeira = lista.isEmpty(), aoVoltar = { novaCidade = false })
+        obj != null && ab != null -> FluxoLocal(obj, modelo, ab, toasts) { objetivo = null }
+        verResultado && calc != null && ab != null -> {
+            BackHandler { verResultado = false }
+            TelaResultado(modelo, ab, calc, toasts) { verResultado = false }
         }
-        else -> OdTelaApp("Rotas", toasts = toasts, barraInferior = barra) {
-            OdVazio(OdIcones.Inicio, "Rotas", "Em construção.")
+        else -> {
+            BackHandler(enabled = aba != "inicio") { aba = "inicio" }
+            when (aba) {
+                "mais" -> TelaConfiguracoes(modelo, prefs, aoMudarAparencia, toasts, barra, aoNovaCidade = { novaCidade = true })
+                "lugares" -> TelaLugares(modelo, ab != null, toasts, barra) { objetivo = it }
+                else -> if (ab != null) {
+                    TelaInicio(modelo, ab, toasts, barra, aoEscolher = { objetivo = it }, aoVerResultado = { verResultado = true })
+                } else OdTelaApp("Rotas", toasts = toasts, barraInferior = barra) { padding ->
+                    Column(
+                        Modifier.fillMaxSize().padding(padding).padding(OdEspacos.e5),
+                        verticalArrangement = Arrangement.spacedBy(OdEspacos.e4, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        val erro = erroAbrir
+                        if (erro != null) {
+                            Text(erro, style = OdTema.tipografia.bodyLg)
+                            OdBotao("Ir para as Configurações", { aba = "mais" }, tipo = OdTipoBotao.Primario)
+                        } else if (abrindo) {
+                            CircularProgressIndicator(color = OdTema.cores.primaria.cor)
+                            Text("Abrindo o mapa…", style = OdTema.tipografia.bodyLg)
+                        } else {
+                            Text("Escolha a cidade em uso nas Configurações.", style = OdTema.tipografia.bodyLg)
+                            OdBotao("Ir para as Configurações", { aba = "mais" }, tipo = OdTipoBotao.Primario)
+                        }
+                    }
+                }
+            }
         }
     }
 }

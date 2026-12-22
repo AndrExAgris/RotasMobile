@@ -1,0 +1,418 @@
+package io.github.andrexagris.rotas
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.andrexagris.rotas.dados.Ajustes
+import io.github.andrexagris.rotas.dados.Banco
+import io.github.andrexagris.rotas.dados.CidadeSalva
+import io.github.andrexagris.rotas.dados.Lugar
+import io.github.andrexagris.rotas.dados.Parada
+import io.github.andrexagris.rotas.mapa.DesenhoMapa
+import io.github.andrexagris.rotas.nucleo.AreaDownload
+import io.github.andrexagris.rotas.nucleo.BuscaEndereco
+import io.github.andrexagris.rotas.nucleo.Cidade
+import io.github.andrexagris.rotas.nucleo.Distancias
+import io.github.andrexagris.rotas.nucleo.Encaixador
+import io.github.andrexagris.rotas.nucleo.Encaixe
+import io.github.andrexagris.rotas.nucleo.Otimizador
+import io.github.andrexagris.rotas.nucleo.Ponto
+import io.github.andrexagris.rotas.nucleo.Preparacao
+import io.github.andrexagris.rotas.nucleo.PreparacaoException
+import io.github.andrexagris.rotas.nucleo.Problema
+import io.github.andrexagris.rotas.nucleo.ProblemaInvalido
+import io.github.andrexagris.rotas.nucleo.Resultado
+import io.github.andrexagris.rotas.rede.DownloadOverpass
+import io.github.andrexagris.rotas.rede.ErroRede
+import io.github.andrexagris.rotas.rede.EstadoDownload
+import io.github.andrexagris.rotas.rede.Municipio
+import io.github.andrexagris.rotas.rede.Nominatim
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** A cidade carregada na memória, com os índices e o desenho do mapa. */
+class CidadeAberta(val salva: CidadeSalva, val cidade: Cidade) {
+    val busca = BuscaEndereco(cidade)
+    val desenho = DesenhoMapa(cidade)
+    fun x(lon: Double) = cidade.projecao.x(lon)
+    fun y(lat: Double) = cidade.projecao.y(lat)
+}
+
+/** Andamento da preparação de uma cidade, para a tela. */
+sealed class Preparo {
+    abstract val nome: String
+    data class Baixando(override val nome: String, val megabytes: Float) : Preparo()
+    data class Esperando(override val nome: String, val segundos: Int, val tentativa: Int) : Preparo()
+    data class Processando(override val nome: String, val etapa: String, val fracao: Float) : Preparo()
+    data class Erro(override val nome: String, val mensagem: String, val pedido: PedidoPreparo) : Preparo()
+}
+
+/** O que preparar: um município inteiro, uma área desenhada, ou atualizar uma cidade já salva. */
+data class PedidoPreparo(
+    val nome: String,
+    val descricao: String,
+    val relacao: Long,
+    val area: AreaDownload,
+    val sul: Double, val oeste: Double, val norte: Double, val leste: Double,
+    val centroLat: Double, val centroLon: Double,
+    val porArea: Boolean,
+    val substituir: CidadeSalva? = null,
+)
+
+/** Um cálculo feito: as paradas usadas, o resultado e o trajeto de cada carro em cada alternativa. */
+class Calculo(
+    val partida: Parada,
+    val paradas: List<Parada>,
+    val resultado: Resultado,
+    /** trajetos[solução][rota] = pontos x, y do caminho inteiro do carro */
+    val trajetos: List<List<FloatArray>>,
+    val entrega: Boolean,
+)
+
+data class Configuracao(val lotacaoPadrao: Int, val lotacao: Int, val carrosManual: Int, val entrega: Boolean) {
+    val lotacaoAtual get() = if (lotacao > 0) lotacao else lotacaoPadrao
+}
+
+class Modelo(app: Application) : AndroidViewModel(app) {
+    private val banco = Banco.de(app)
+    private val ajustes = Ajustes(app)
+    private val pastaCidades = File(app.filesDir, "cidades").apply { mkdirs() }
+
+    val cidades: StateFlow<List<CidadeSalva>?> = banco.cidades().todas().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val lugares: StateFlow<List<Lugar>> = banco.lugares().todos().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val paradasTodas: StateFlow<List<Parada>?> = banco.paradas().todas().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _aberta = MutableStateFlow<CidadeAberta?>(null)
+    val aberta = _aberta.asStateFlow()
+    private val _abrindo = MutableStateFlow(false)
+    val abrindo = _abrindo.asStateFlow()
+    private val _erroAbrir = MutableStateFlow<String?>(null)
+    val erroAbrir = _erroAbrir.asStateFlow()
+
+    private val _preparo = MutableStateFlow<Preparo?>(null)
+    val preparo = _preparo.asStateFlow()
+    private var trabalhoPreparo: Job? = null
+
+    private val _config = MutableStateFlow(lerConfig())
+    val config = _config.asStateFlow()
+
+    private val _calculo = MutableStateFlow<Calculo?>(null)
+    val calculo = _calculo.asStateFlow()
+    private val _calculando = MutableStateFlow(false)
+    val calculando = _calculando.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val id = ajustes.cidadeAtiva
+            if (id != 0L) banco.cidades().porId(id)?.let { abrir(it) }
+        }
+    }
+
+    private fun lerConfig() = Configuracao(ajustes.lotacaoPadrao, ajustes.lotacao, ajustes.carros, ajustes.modoEntrega)
+
+    // ---------------- Cidades ----------------
+
+    fun abrir(c: CidadeSalva) {
+        if (_aberta.value?.salva?.id == c.id && _aberta.value?.salva?.preparadaEm == c.preparadaEm) return
+        viewModelScope.launch {
+            _abrindo.value = true; _erroAbrir.value = null
+            try {
+                val aberta = withContext(Dispatchers.Default) { CidadeAberta(c, Cidade.carregar(File(pastaCidades, c.arquivo))) }
+                _aberta.value = aberta
+                ajustes.cidadeAtiva = c.id
+                _calculo.value = null
+            } catch (e: Exception) {
+                _erroAbrir.value = "Não foi possível abrir o mapa de ${c.nome}. Prepare a cidade de novo nas Configurações."
+            } finally {
+                _abrindo.value = false
+            }
+        }
+    }
+
+    suspend fun buscarMunicipios(texto: String): List<Municipio> = withContext(Dispatchers.IO) { Nominatim.buscar(texto) }
+
+    fun pedidoMunicipio(m: Municipio) = PedidoPreparo(
+        m.nome, m.estado, m.relacao, AreaDownload.Municipio(m.relacao), m.sul, m.oeste, m.norte, m.leste, m.lat, m.lon, porArea = false,
+    )
+
+    fun pedidoArea(m: Municipio, sul: Double, oeste: Double, norte: Double, leste: Double) = PedidoPreparo(
+        m.nome, "Área escolhida", m.relacao, AreaDownload.Retangulo(sul, oeste, norte, leste), sul, oeste, norte, leste, m.lat, m.lon, porArea = true,
+    )
+
+    fun pedidoAtualizar(c: CidadeSalva) = PedidoPreparo(
+        c.nome, c.descricao, c.relacao,
+        if (c.porArea) AreaDownload.Retangulo(c.sul, c.oeste, c.norte, c.leste) else AreaDownload.Municipio(c.relacao),
+        c.sul, c.oeste, c.norte, c.leste, c.centroLat, c.centroLon, c.porArea, substituir = c,
+    )
+
+    fun preparar(p: PedidoPreparo) {
+        if (trabalhoPreparo?.isActive == true) return
+        trabalhoPreparo = viewModelScope.launch {
+            val bruto = File(getApplication<Application>().cacheDir, "download-overpass.json")
+            try {
+                _preparo.value = Preparo.Baixando(p.nome, 0f)
+                withContext(Dispatchers.IO) {
+                    DownloadOverpass.baixar(p.area, bruto) { e ->
+                        _preparo.value = when (e) {
+                            is EstadoDownload.Baixando -> Preparo.Baixando(p.nome, e.bytes / 1_000_000f)
+                            is EstadoDownload.Esperando -> Preparo.Esperando(p.nome, e.segundos, e.tentativa)
+                        }
+                    }
+                }
+                _preparo.value = Preparo.Processando(p.nome, "Lendo os dados baixados", 0f)
+                val nomeArquivo = "cidade-${System.currentTimeMillis()}.rotas"
+                val arquivo = File(pastaCidades, nomeArquivo)
+                withContext(Dispatchers.Default) {
+                    val cidade = bruto.bufferedReader(Charsets.UTF_8, 1 shl 16).use { r ->
+                        Preparacao.preparar(p.nome, r, bruto.length(), Ponto(p.centroLat, p.centroLon)) { etapa, f ->
+                            _preparo.value = Preparo.Processando(p.nome, etapa.texto, f)
+                        }
+                    }
+                    _preparo.value = Preparo.Processando(p.nome, "Salvando o mapa", 1f)
+                    cidade.salvar(arquivo)
+                }
+                bruto.delete()
+                val nova = CidadeSalva(
+                    id = p.substituir?.id ?: 0, nome = p.nome, descricao = p.descricao, relacao = p.relacao,
+                    sul = p.sul, oeste = p.oeste, norte = p.norte, leste = p.leste, porArea = p.porArea,
+                    centroLat = p.centroLat, centroLon = p.centroLon, arquivo = nomeArquivo, bytes = arquivo.length(),
+                    preparadaEm = System.currentTimeMillis(),
+                )
+                val salva = if (p.substituir != null) {
+                    banco.cidades().atualizar(nova)
+                    File(pastaCidades, p.substituir.arquivo).delete()
+                    nova
+                } else nova.copy(id = banco.cidades().inserir(nova))
+                _preparo.value = null
+                _aberta.value = null
+                abrir(salva)
+            } catch (e: CancellationException) {
+                bruto.delete()
+                _preparo.value = null
+                throw e
+            } catch (e: ErroRede) {
+                _preparo.value = Preparo.Erro(p.nome, e.message ?: "Erro no download.", p)
+            } catch (e: PreparacaoException) {
+                _preparo.value = Preparo.Erro(p.nome, e.message ?: "Erro ao preparar a cidade.", p)
+            } catch (e: OutOfMemoryError) {
+                _preparo.value = Preparo.Erro(p.nome, "A área é grande demais para este celular. Use \"Escolher área no mapa\" com uma região menor.", p)
+            } catch (e: Exception) {
+                _preparo.value = Preparo.Erro(p.nome, "Não foi possível preparar a cidade (${e.javaClass.simpleName}). Tente de novo.", p)
+            } finally {
+                bruto.delete()
+            }
+        }
+    }
+
+    fun cancelarPreparo() { trabalhoPreparo?.cancel(); _preparo.value = null }
+    fun fecharErroPreparo() { if (_preparo.value is Preparo.Erro) _preparo.value = null }
+
+    fun apagarCidade(c: CidadeSalva) {
+        viewModelScope.launch {
+            banco.cidades().apagar(c)
+            File(pastaCidades, c.arquivo).delete()
+            if (_aberta.value?.salva?.id == c.id) {
+                _aberta.value = null; _calculo.value = null
+                ajustes.cidadeAtiva = 0
+                cidades.value?.firstOrNull { it.id != c.id }?.let { abrir(it) }
+            }
+        }
+    }
+
+    // ---------------- Paradas ----------------
+
+    val partida get() = paradasTodas.value?.firstOrNull { it.partida }
+    val paradas get() = paradasTodas.value.orEmpty().filter { !it.partida }
+
+    fun definirPartida(nome: String, lat: Double, lon: Double, endereco: String) {
+        viewModelScope.launch {
+            val atual = banco.paradas().lista().firstOrNull { it.partida }
+            if (atual != null) banco.paradas().atualizar(atual.copy(nome = nome, lat = lat, lon = lon, endereco = endereco))
+            else banco.paradas().inserir(Parada(ordem = -1, nome = nome, lat = lat, lon = lon, endereco = endereco))
+            _calculo.value = null
+        }
+    }
+
+    fun adicionarParada(nome: String, lat: Double, lon: Double, endereco: String, pessoas: Int) {
+        viewModelScope.launch {
+            val ordem = maxOf(0, banco.paradas().maiorOrdem() + 1)
+            banco.paradas().inserir(Parada(ordem = ordem, nome = nome, lat = lat, lon = lon, endereco = endereco, pessoas = pessoas))
+            _calculo.value = null
+        }
+    }
+
+    fun atualizarParada(p: Parada) {
+        viewModelScope.launch { banco.paradas().atualizar(p); _calculo.value = null }
+    }
+
+    fun removerParada(p: Parada) {
+        viewModelScope.launch { banco.paradas().apagar(p); _calculo.value = null }
+    }
+
+    fun restaurarParada(p: Parada) {
+        viewModelScope.launch { banco.paradas().inserir(p); _calculo.value = null }
+    }
+
+    /** Limpa a lista (mantém a partida) e devolve o que foi apagado, para o Desfazer. */
+    fun limparParadas(): List<Parada> {
+        val antes = paradas
+        viewModelScope.launch { banco.paradas().limparParadas(); _calculo.value = null }
+        return antes
+    }
+
+    fun restaurarParadas(lista: List<Parada>) {
+        viewModelScope.launch { lista.forEach { banco.paradas().inserir(it) } }
+    }
+
+    // ---------------- Lugares ----------------
+
+    fun salvarLugar(nome: String, lat: Double, lon: Double, endereco: String) {
+        viewModelScope.launch { banco.lugares().inserir(Lugar(nome = nome, lat = lat, lon = lon, endereco = endereco)) }
+    }
+
+    fun atualizarLugar(l: Lugar) { viewModelScope.launch { banco.lugares().atualizar(l) } }
+    fun apagarLugar(l: Lugar) { viewModelScope.launch { banco.lugares().apagar(l) } }
+    fun restaurarLugar(l: Lugar) { viewModelScope.launch { banco.lugares().inserir(l) } }
+
+    // ---------------- Carros e lotação ----------------
+
+    fun mudarConfig(c: Configuracao) {
+        ajustes.lotacaoPadrao = c.lotacaoPadrao; ajustes.lotacao = c.lotacao; ajustes.carros = c.carrosManual; ajustes.modoEntrega = c.entrega
+        _config.value = c
+        _calculo.value = null
+    }
+
+    /** Carros calculados: total de pessoas ÷ lotação, arredondado para cima (pelo menos 1, no máximo o número de paradas). */
+    fun carrosAutomaticos(lista: List<Parada> = paradas, cfg: Configuracao = _config.value): Int {
+        if (lista.isEmpty()) return 1
+        val pessoas = lista.sumOf { it.pessoas }
+        return ((pessoas + cfg.lotacaoAtual - 1) / cfg.lotacaoAtual).coerceIn(1, lista.size)
+    }
+
+    fun carrosEmUso(lista: List<Parada> = paradas, cfg: Configuracao = _config.value): Int =
+        if (cfg.entrega) 1 else if (cfg.carrosManual > 0) cfg.carrosManual.coerceAtMost(maxOf(1, lista.size)) else carrosAutomaticos(lista, cfg)
+
+    // ---------------- Cálculo ----------------
+
+    /** Calcula a ordem e a divisão. Devolve uma mensagem de erro, ou null se deu certo. */
+    suspend fun calcular(): String? {
+        val ab = _aberta.value ?: return "Prepare uma cidade primeiro."
+        val partida = partida ?: return "Escolha o ponto de partida."
+        val lista = paradas
+        if (lista.isEmpty()) return "Adicione pelo menos uma parada."
+        val cfg = _config.value
+        _calculando.value = true
+        try {
+            return withContext(Dispatchers.Default) {
+                val c = ab.cidade
+                val pontos = ArrayList<Encaixe>()
+                for ((i, p) in (listOf(partida) + lista).withIndex()) {
+                    val e = Encaixador.encaixar(c, c.projecao.x(p.lon), c.projecao.y(p.lat))
+                    if (e == null || e.distancia > 2000) {
+                        val quem = if (i == 0) "O ponto de partida" else "A parada \"${p.titulo}\""
+                        return@withContext "$quem está fora do mapa de ${ab.salva.nome}. Ajuste o pino."
+                    }
+                    pontos.add(e)
+                }
+                val dist = Distancias(c)
+                val m = dist.matriz(pontos)
+                val problema = if (cfg.entrega) Problema(m.d, IntArray(lista.size) { 1 }, 1, Int.MAX_VALUE)
+                else Problema(
+                    m.d, IntArray(lista.size) { lista[it].pessoas }, carrosEmUso(lista, cfg), cfg.lotacaoAtual,
+                    IntArray(lista.size) { lista[it].trava },
+                )
+                val r = try { Otimizador.resolver(problema) } catch (e: ProblemaInvalido) { return@withContext e.message }
+                val trajetos = r.solucoes.map { s ->
+                    s.rotas.map { rota ->
+                        val pts = ArrayList<Float>()
+                        var ant = 0
+                        for (i in rota.paradas) {
+                            val g = dist.geometria(m.caminho(ant, i + 1)!!)
+                            g.forEach { pts.add(it) }
+                            ant = i + 1
+                        }
+                        pts.toFloatArray()
+                    }
+                }
+                _calculo.value = Calculo(partida, lista, r, trajetos, cfg.entrega)
+                null
+            }
+        } finally {
+            _calculando.value = false
+        }
+    }
+
+    /** Trava (ou destrava) a parada no carro indicado; o resultado atual continua na tela até recalcular. */
+    fun travar(p: Parada, carro: Int) {
+        viewModelScope.launch { banco.paradas().atualizar(p.copy(trava = carro)) }
+    }
+
+    fun destravarTodas() {
+        viewModelScope.launch { banco.paradas().atualizarVarias(banco.paradas().lista().filter { it.trava != 0 }.map { it.copy(trava = 0) }) }
+    }
+
+    fun descartarCalculo() { _calculo.value = null }
+
+    // ---------------- Backup ----------------
+
+    suspend fun exportar(uri: Uri) = withContext(Dispatchers.IO) {
+        val o = JSONObject()
+        o.put("app", "Rotas"); o.put("versao", 1)
+        o.put("lugares", JSONArray().apply {
+            banco.lugares().lista().forEach { put(JSONObject().put("nome", it.nome).put("lat", it.lat).put("lon", it.lon).put("endereco", it.endereco)) }
+        })
+        o.put("paradas", JSONArray().apply {
+            banco.paradas().lista().forEach {
+                put(JSONObject().put("ordem", it.ordem).put("nome", it.nome).put("lat", it.lat).put("lon", it.lon)
+                    .put("endereco", it.endereco).put("pessoas", it.pessoas).put("trava", it.trava))
+            }
+        })
+        o.put("ajustes", JSONObject(ajustes.exportar()))
+        getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(o.toString(2).toByteArray()) }
+            ?: throw java.io.IOException("Não foi possível gravar o arquivo.")
+    }
+
+    /** Importa um backup: junta os lugares (sem repetir) e troca a lista de paradas pela do arquivo. */
+    suspend fun importar(uri: Uri): String = withContext(Dispatchers.IO) {
+        val texto = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            ?: throw java.io.IOException("Não foi possível ler o arquivo.")
+        val o = try { JSONObject(texto) } catch (e: Exception) { throw java.io.IOException("O arquivo não é um backup do Rotas.") }
+        if (o.optString("app") != "Rotas") throw java.io.IOException("O arquivo não é um backup do Rotas.")
+        val existentes = banco.lugares().lista().map { Triple(it.nome, it.lat, it.lon) }.toSet()
+        var novos = 0
+        o.optJSONArray("lugares")?.let { a ->
+            for (i in 0 until a.length()) {
+                val l = a.getJSONObject(i)
+                val t = Triple(l.getString("nome"), l.getDouble("lat"), l.getDouble("lon"))
+                if (t in existentes) continue
+                banco.lugares().inserir(Lugar(nome = t.first, lat = t.second, lon = t.third, endereco = l.optString("endereco")))
+                novos++
+            }
+        }
+        val paradas = ArrayList<Parada>()
+        o.optJSONArray("paradas")?.let { a ->
+            for (i in 0 until a.length()) {
+                val p = a.getJSONObject(i)
+                paradas.add(Parada(ordem = p.getInt("ordem"), nome = p.optString("nome"), lat = p.getDouble("lat"), lon = p.getDouble("lon"),
+                    endereco = p.optString("endereco"), pessoas = p.optInt("pessoas", 1).coerceIn(1, 20), trava = p.optInt("trava", 0)))
+            }
+        }
+        if (paradas.isNotEmpty()) banco.paradas().substituir(paradas)
+        o.optJSONObject("ajustes")?.let { a -> ajustes.importar(a.keys().asSequence().associateWith { a.opt(it) }) }
+        _config.value = lerConfig()
+        _calculo.value = null
+        "Backup importado: $novos ${if (novos == 1) "lugar novo" else "lugares novos"} e ${paradas.count { !it.partida }} paradas."
+    }
+}
