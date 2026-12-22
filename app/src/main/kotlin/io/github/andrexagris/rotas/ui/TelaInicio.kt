@@ -1,35 +1,27 @@
 package io.github.andrexagris.rotas.ui
 
-import androidx.compose.material3.Text
-
-import io.github.andrexagris.opendesign.OdRaios
-
-import io.github.andrexagris.opendesign.OdQuadroIcone
-
-import androidx.compose.foundation.shape.RoundedCornerShape
-
-import androidx.compose.foundation.layout.Row
-
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.background
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,25 +29,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.andrexagris.opendesign.OdAjuda
 import io.github.andrexagris.opendesign.OdBotao
 import io.github.andrexagris.opendesign.OdBotaoIcone
 import io.github.andrexagris.opendesign.OdDialogo
 import io.github.andrexagris.opendesign.OdEspacos
-import io.github.andrexagris.opendesign.OdFolhaInferior
+import io.github.andrexagris.opendesign.OdGrupoConfig
 import io.github.andrexagris.opendesign.OdIcones
-import io.github.andrexagris.opendesign.OdItemFolha
+import io.github.andrexagris.opendesign.OdLinhaAcao
 import io.github.andrexagris.opendesign.OdLinhaContador
+import io.github.andrexagris.opendesign.OdLinhaEmpilhada
+import io.github.andrexagris.opendesign.OdLinhaInterruptor
+import io.github.andrexagris.opendesign.OdQuadroIcone
 import io.github.andrexagris.opendesign.OdSegmentado
-import io.github.andrexagris.opendesign.OdTelaApp
 import io.github.andrexagris.opendesign.OdTema
 import io.github.andrexagris.opendesign.OdTipoBotao
 import io.github.andrexagris.opendesign.OdTipoToast
 import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.opendesign.OdTituloSecao
 import io.github.andrexagris.rotas.CidadeAberta
+import io.github.andrexagris.rotas.Configuracao
 import io.github.andrexagris.rotas.Modelo
 import io.github.andrexagris.rotas.Modo
 import io.github.andrexagris.rotas.dados.Parada
@@ -63,6 +59,13 @@ import io.github.andrexagris.rotas.mapa.CameraMapa
 import io.github.andrexagris.rotas.mapa.Mapa
 import io.github.andrexagris.rotas.mapa.Marcador
 import kotlinx.coroutines.launch
+
+/** Cor do ponto fixo (partida ou destino) e das paradas antes do cálculo. */
+@Composable fun corPonto(): Color = OdTema.cores.primaria.cor
+@Composable fun corParadaLivre(): Color = OdTema.cores.secundaria.cor
+
+/** Letra do ponto fixo: P (partida) ou D (destino). */
+val Modo.letraPonto get() = if (destino) "D" else "P"
 
 @Composable
 fun TelaInicio(
@@ -75,154 +78,192 @@ fun TelaInicio(
     aoNovoCalculo: () -> Unit,
     aoTrocarModo: () -> Unit,
 ) {
+    val c = OdTema.cores
     val todas by modelo.paradasTodas.collectAsState()
     val config by modelo.config.collectAsState()
     val calculando by modelo.calculando.collectAsState()
+    val modo = config.modo
     val partida = todas?.firstOrNull { it.partida }
     val paradas = todas.orEmpty().filter { !it.partida }
     val escopo = rememberCoroutineScope()
     val camera = remember(aberta) { CameraMapa() }
-    var folha by remember { mutableStateOf<Parada?>(null) }
+    val folha = rememberEstadoFolha()
+    var selecionada by remember { mutableStateOf<Long?>(null) }
     var editar by remember { mutableStateOf<Parada?>(null) }
     var confirmarLimpar by remember { mutableStateOf(false) }
     var confirmarNovo by remember { mutableStateOf(false) }
+    val dens = LocalDensity.current
+    var folhaPx by remember { mutableFloatStateOf(0f) }
+    val topoStatus = WindowInsets.statusBars.getTop(dens).toFloat()
 
-    val corPartida = OdTema.cores.primaria.cor
-    val corParada = OdTema.cores.secundaria.cor
-    val marcadores = buildList {
-        partida?.let { add(Marcador(aberta.x(it.lon), aberta.y(it.lat), if (config.modo.destino) "D" else "P", corPartida, partida = true)) }
-        paradas.forEachIndexed { i, p -> add(Marcador(aberta.x(p.lon), aberta.y(p.lat), "${i + 1}", corParada)) }
+    val sel = todas?.firstOrNull { it.id == selecionada }
+    LaunchedEffect(sel == null) { if (sel == null) selecionada = null }
+    BackHandler(enabled = sel != null) { selecionada = null }
+
+    fun selecionar(p: Parada) {
+        selecionada = p.id
+        escopo.launch { folha.abrirAte(EstadoFolha.MEIO) }
+    }
+
+    val pontos = listOfNotNull(partida) + paradas
+    val marcadores = pontos.map { p ->
+        if (p.partida) Marcador(aberta.x(p.lon), aberta.y(p.lat), modo.letraPonto, corPonto(), partida = true, destaque = p.id == selecionada)
+        else Marcador(
+            aberta.x(p.lon), aberta.y(p.lat), "${paradas.indexOf(p) + 1}", corParadaLivre(),
+            destaque = p.id == selecionada, ultima = p.ultima && !modo.destino,
+        )
     }
 
     fun enquadrar() {
+        val cima = with(dens) { 72.dp.toPx() } + topoStatus
         if (marcadores.isEmpty()) {
             val d = aberta.desenho
-            camera.enquadrar(d.minX, d.minY, d.maxX, d.maxY, margem = 8f)
+            camera.enquadrar(d.minX, d.minY, d.maxX, d.maxY, margem = 8f, cima = cima, baixo = folhaPx)
         } else {
-            camera.enquadrar(marcadores.minOf { it.x } - 150, marcadores.minOf { it.y } - 150, marcadores.maxOf { it.x } + 150, marcadores.maxOf { it.y } + 150, margem = 40f)
+            camera.enquadrar(
+                marcadores.minOf { it.x } - 150, marcadores.minOf { it.y } - 150, marcadores.maxOf { it.x } + 150, marcadores.maxOf { it.y } + 150,
+                margem = with(dens) { 28.dp.toPx() }, cima = cima, baixo = folhaPx,
+            )
         }
     }
     // enquadra ao abrir e quando muda o número de pontos
-    LaunchedEffect(aberta, marcadores.size, todas != null) { if (todas != null) enquadrar() }
+    LaunchedEffect(aberta, marcadores.size, todas != null, folhaPx > 0f) { if (todas != null && folhaPx > 0f) enquadrar() }
 
-    OdTelaApp(
-        aberta.salva.nome, toasts = toasts, barraInferior = barra,
-        acoes = {
-            if (paradas.isNotEmpty()) OdBotaoIcone(OdIcones.Lixeira, "Limpar paradas", { confirmarLimpar = true })
-            OdBotaoIcone(OdIcones.Somar, "Novo cálculo", { if (partida == null && paradas.isEmpty()) aoNovoCalculo() else confirmarNovo = true })
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+    val falta = when {
+        partida == null && paradas.isEmpty() -> "Escolha ${modo.oPonto} e adicione as paradas."
+        partida == null -> modo.faltaPonto
+        paradas.isEmpty() -> "Adicione pelo menos uma parada."
+        else -> null
+    }
+
+    TelaMapaFolha(
+        folha, toasts, barra,
+        mapa = { alturaFolha ->
+            // a altura da folha na posição do meio, para enquadrar sem os pontos ficarem por baixo dela
+            val px = with(dens) { alturaFolha.toPx() } / folha.fracao * EstadoFolha.MEIO
+            if (folhaPx == 0f || kotlin.math.abs(folhaPx - px) > 4f) folhaPx = px
             Mapa(
-                camera, aberta.desenho, Modifier.fillMaxWidth().weight(0.42f), marcadores = marcadores,
+                camera, aberta.desenho, Modifier.fillMaxSize(), marcadores = marcadores,
+                aoTocarMarcador = { i -> selecionar(pontos[i]) },
+                aoTocar = { _, _ -> selecionada = null },
+                creditoBaixo = alturaFolha,
                 descricao = "Mapa de ${aberta.salva.nome} com ${paradas.size} paradas",
-            ) {
-                OdBotaoIcone(
-                    Icones.Enquadrar, "Enquadrar as paradas", { enquadrar() },
-                    Modifier.align(Alignment.TopEnd).padding(OdEspacos.e2).clip(CircleShape)
-                        .then(Modifier),
-                )
+            )
+        },
+        sobreMapa = {
+            EtiquetaMapa(aberta.salva.nome, Modifier.align(Alignment.TopStart).padding(OdEspacos.e3), icone = Icones.Mapa)
+            Row(Modifier.align(Alignment.TopEnd).padding(OdEspacos.e3), horizontalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
+                BotaoMapa(Icones.Enquadrar, "Enquadrar as paradas", { enquadrar() })
+                BotaoMapa(OdIcones.Somar, "Novo cálculo", { if (partida == null && paradas.isEmpty()) aoNovoCalculo() else confirmarNovo = true })
             }
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(0.58f),
-                contentPadding = PaddingValues(horizontal = OdEspacos.e4, vertical = OdEspacos.e3),
-                verticalArrangement = Arrangement.spacedBy(OdEspacos.e3),
-            ) {
-                item("modo") {
-                    LinhaModo(config.modo, aoTrocarModo)
-                }
-                item("partida") {
-                    Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
-                        OdTituloSecao(config.modo.tituloPonto)
-                        if (partida == null) {
-                            OdBotao(config.modo.botaoEscolherPonto, { aoEscolher(Objetivo.Partida) }, Modifier.fillMaxWidth(), OdTipoBotao.Secundario, icone = Icones.Bandeira)
-                        } else Bloco {
-                            LinhaLista(
-                                partida.titulo, subtitulo = partida.endereco.takeIf { partida.nome.isNotBlank() },
-                                aoClicar = { folha = partida }, inicio = { Selo(if (config.modo.destino) "D" else "P", corPartida, quadrado = true) },
-                            )
-                        }
+        },
+        cabecalho = {
+            if (sel != null) CabecalhoDetalhes(
+                if (sel.partida) modo.letraPonto else "${paradas.indexOf(sel) + 1}",
+                if (sel.partida) corPonto() else corParadaLivre(), sel.partida,
+                sel.titulo, sel.endereco.takeIf { sel.nome.isNotBlank() },
+            ) { selecionada = null }
+            else CabecalhoLista(modo, paradas, modelo.carrosEmUso(paradas, config), aoTrocarModo)
+        },
+        rodape = {
+            OdBotao(
+                "Calcular", {
+                    escopo.launch {
+                        val erro = modelo.calcular()
+                        if (erro != null) toasts.mostrar(erro, OdTipoToast.Erro) else aoVerResultado()
                     }
-                }
-                item("paradas") {
-                    Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
-                        OdTituloSecao(if (paradas.isEmpty()) "Paradas" else "Paradas (${paradas.size})")
-                        if (paradas.isNotEmpty()) Bloco {
-                            paradas.forEachIndexed { i, p ->
-                                val sub = buildList {
-                                    if (p.nome.isNotBlank()) add(p.endereco)
-                                    if (!config.entrega && p.pessoas != 1) add(pessoas(p.pessoas))
-                                    if (p.trava > 0 && !config.entrega) add("travada no carro ${p.trava}")
-                                    if (p.ultima && !config.modo.destino) add("última parada")
-                                }.joinToString(" · ").ifBlank { null }
-                                LinhaLista(p.titulo, subtitulo = sub, aoClicar = { folha = p }, inicio = { Selo("${i + 1}", corParada) }) {
-                                    if (p.ultima && !config.modo.destino) Icon(Icones.Bandeira, "Última parada", Modifier.size(18.dp))
-                                    if (p.trava > 0 && !config.entrega) Icon(OdIcones.Cadeado, "Travada", Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                        OdBotao("Adicionar parada", { aoEscolher(Objetivo.NovaParada) }, Modifier.fillMaxWidth(), if (partida == null) OdTipoBotao.Contornado else OdTipoBotao.Secundario, icone = OdIcones.Somar)
-                    }
-                }
-                if (paradas.isNotEmpty() && !config.entrega) item("carros") {
-                    ControlesCarros(modelo, paradas)
-                }
-            }
-            // Calcular fica fixo embaixo, sempre à vista
-            Column(
-                Modifier.fillMaxWidth().background(OdTema.cores.fundo)
-                    .padding(horizontal = OdEspacos.e4, vertical = OdEspacos.e3),
-                verticalArrangement = Arrangement.spacedBy(OdEspacos.e2),
-            ) {
-                val falta = when {
-                    partida == null && paradas.isEmpty() -> "Escolha ${config.modo.oPonto} e adicione as paradas."
-                    partida == null -> config.modo.faltaPonto
-                    paradas.isEmpty() -> "Adicione pelo menos uma parada."
-                    else -> null
-                }
-                OdBotao(
-                    "Calcular", {
-                        escopo.launch {
-                            val erro = modelo.calcular()
-                            if (erro != null) toasts.mostrar(erro, OdTipoToast.Erro) else aoVerResultado()
-                        }
+                },
+                Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = Icones.Rota, habilitado = falta == null, carregando = calculando,
+            )
+            if (falta != null) OdAjuda(falta)
+        },
+    ) {
+        if (sel != null) {
+            item("detalhes-${sel.id}") {
+                DetalhesNoInicio(
+                    sel, modo, config, modelo.carrosEmUso(paradas, config),
+                    aoTrocarPonto = { selecionada = null; aoEscolher(Objetivo.Partida) },
+                    aoAjustar = { selecionada = null; aoEscolher(Objetivo.PosicaoParada(sel)) },
+                    aoEditar = { editar = sel },
+                    aoMudar = { modelo.atualizarParada(it) },
+                    aoSalvarLugar = {
+                        modelo.salvarLugar(sel.titulo, sel.lat, sel.lon, sel.endereco)
+                        toasts.mostrar("\"${sel.titulo}\" salvo nos lugares.")
                     },
-                    Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = Icones.Rota, habilitado = falta == null, carregando = calculando,
+                    aoApagar = {
+                        selecionada = null
+                        modelo.removerParada(sel)
+                        toasts.mostrar("Parada removida.", acao = "Desfazer", aoAgir = { modelo.restaurarParada(sel) })
+                    },
                 )
-                if (falta != null) OdAjuda(falta)
+            }
+            return@TelaMapaFolha
+        }
+
+        // lista em trajeto: partida no topo (ou destino no fim), paradas numeradas e o "Adicionar parada"
+        val linha = c.bordaControle
+        val itens = buildList<Pair<String, Parada?>> {
+            if (!modo.destino) add("ponto" to partida)
+            paradas.forEach { add("parada" to it) }
+            add("adicionar" to null)
+            if (modo.destino) add("ponto" to partida)
+        }
+        itens.forEachIndexed { k, (tipo, p) ->
+            val primeiro = k == 0
+            val ultimo = k == itens.lastIndex
+            item(if (p != null) "p-${p.id}" else tipo) {
+                when (tipo) {
+                    "ponto" -> if (p == null) ItemTrajeto(
+                        primeiro, ultimo, linha, tracejadoAcima = true, tracejadoAbaixo = true,
+                        marcador = { MarcadorVazio(modo.letraPonto, quadrado = true) },
+                        aoClicar = { aoEscolher(Objetivo.Partida) },
+                    ) {
+                        Text(modo.botaoEscolherPonto, style = OdTema.tipografia.titleSm, color = c.primaria.texto)
+                        Text(modo.perguntaPonto, style = OdTema.tipografia.bodySm, color = c.texto2)
+                    } else ItemTrajeto(
+                        primeiro, ultimo, linha, tracejadoAcima = modo.destino,
+                        marcador = { NumeroParada(modo.letraPonto, corPonto(), quadrado = true) },
+                        aoClicar = { selecionar(p) }, rotulo = "${modo.tituloPonto}: ${p.titulo}",
+                    ) {
+                        Text(modo.tituloPonto.uppercase(), style = OdTema.tipografia.labelSm, color = c.primaria.texto)
+                        TextosParada(p.titulo, p.endereco.takeIf { p.nome.isNotBlank() }, destaque = true)
+                    }
+                    "parada" -> {
+                        val i = paradas.indexOf(p!!)
+                        val sub = buildList {
+                            if (p.nome.isNotBlank()) add(p.endereco)
+                            if (modo.comCarros && p.pessoas != 1) add(pessoas(p.pessoas))
+                        }.joinToString(" · ").ifBlank { null }
+                        ItemTrajeto(
+                            primeiro, ultimo, linha,
+                            marcador = { NumeroParada("${i + 1}", corParadaLivre()) },
+                            aoClicar = { selecionar(p) }, rotulo = "Parada ${i + 1}: ${p.titulo}",
+                            fim = { SelosTrava(p, modo) },
+                        ) { TextosParada(p.titulo, sub) }
+                    }
+                    else -> ItemTrajeto(
+                        primeiro, ultimo, linha, tracejadoAcima = true, tracejadoAbaixo = modo.destino,
+                        marcador = { MarcadorVazio(null) },
+                        aoClicar = { aoEscolher(Objetivo.NovaParada) },
+                    ) {
+                        Text("Adicionar parada", style = OdTema.tipografia.titleSm, color = c.primaria.texto)
+                        if (paradas.isEmpty()) Text("Endereço, toque no mapa ou lugar salvo", style = OdTema.tipografia.bodySm, color = c.texto2)
+                    }
+                }
+            }
+        }
+        if (paradas.isNotEmpty() && modo.comCarros) item("carros") { ControlesCarros(modelo, paradas) }
+        if (paradas.isNotEmpty()) item("limpar") {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                OdBotao("Limpar paradas", { confirmarLimpar = true }, tipo = OdTipoBotao.Terciario, icone = OdIcones.Lixeira)
             }
         }
     }
 
-    folha?.let { p ->
-        OdFolhaInferior({ folha = null }, titulo = p.titulo, descricao = p.endereco.takeIf { p.nome.isNotBlank() }) {
-            if (p.partida) {
-                OdItemFolha("Trocar ponto de partida", Icones.Bandeira) { folha = null; aoEscolher(Objetivo.Partida) }
-            }
-            OdItemFolha("Ajustar no mapa", Icones.Pino) { folha = null; aoEscolher(Objetivo.PosicaoParada(p)) }
-            OdItemFolha(if (p.partida) "Mudar o nome" else "Mudar nome e pessoas", Icones.Lapis) { folha = null; editar = p }
-            OdItemFolha("Salvar nos lugares", OdIcones.Estrela) {
-                folha = null
-                modelo.salvarLugar(p.titulo, p.lat, p.lon, p.endereco)
-                toasts.mostrar("\"${p.titulo}\" salvo nos lugares.")
-            }
-            if (p.trava > 0) OdItemFolha("Destravar do carro ${p.trava}", Icones.CadeadoAberto) { folha = null; modelo.atualizarParada(p.copy(trava = 0)) }
-            if (!p.partida && !config.modo.destino) {
-                if (p.ultima) OdItemFolha("Destravar como última parada", Icones.CadeadoAberto) { folha = null; modelo.atualizarParada(p.copy(ultima = false)) }
-                else OdItemFolha("Travar como última parada", Icones.Bandeira) { folha = null; modelo.atualizarParada(p.copy(ultima = true)) }
-            }
-            if (!p.partida) OdItemFolha("Remover parada", OdIcones.Lixeira) {
-                folha = null
-                modelo.removerParada(p)
-                toasts.mostrar("Parada removida.", acao = "Desfazer", aoAgir = { modelo.restaurarParada(p) })
-            }
-        }
-    }
-
-    editar?.let { p -> DialogoEditarParada(p, config.modo, aoFechar = { editar = null }) { modelo.atualizarParada(it); editar = null } }
+    editar?.let { p -> DialogoEditarParada(p, modo, aoFechar = { editar = null }) { modelo.atualizarParada(it); editar = null } }
 
     if (confirmarNovo) OdDialogo(
-        "Começar um cálculo novo?", "${config.modo.tituloPonto} e paradas saem da lista. Você pode desfazer logo em seguida.", "Começar",
+        "Começar um cálculo novo?", "${modo.tituloPonto} e paradas saem da lista. Você pode desfazer logo em seguida.", "Começar",
         aoConfirmar = {
             confirmarNovo = false
             val antes = modelo.novoCalculo()
@@ -233,7 +274,7 @@ fun TelaInicio(
     )
 
     if (confirmarLimpar) OdDialogo(
-        "Limpar as ${paradas.size} paradas?", "A partida continua. Você pode desfazer logo em seguida.", "Limpar",
+        "Limpar as ${paradas.size} paradas?", "${modo.tituloPonto} continua. Você pode desfazer logo em seguida.", "Limpar",
         aoConfirmar = {
             confirmarLimpar = false
             val antes = modelo.limparParadas()
@@ -243,12 +284,108 @@ fun TelaInicio(
     )
 }
 
+/** Cabeçalho da folha com a lista: tipo de cálculo, resumo e o Trocar. */
+@Composable
+private fun CabecalhoLista(modo: Modo, paradas: List<Parada>, carros: Int, aoTrocar: () -> Unit) {
+    val c = OdTema.cores
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
+        OdQuadroIcone(modo.icone, modo.cor(), 44.dp)
+        Column(Modifier.weight(1f)) {
+            Text(modo.nome, style = OdTema.tipografia.titleMd, color = c.texto)
+            val n = paradas.size
+            val resumo = when {
+                n == 0 -> "Nenhuma parada ainda"
+                modo.entrega -> "$n ${if (n == 1) "parada" else "paradas"}"
+                else -> "$n ${if (n == 1) "parada" else "paradas"} · ${pessoas(paradas.sumOf { it.pessoas })} · $carros ${if (carros == 1) "carro" else "carros"}"
+            }
+            Text(resumo, style = OdTema.tipografia.bodySm, color = c.texto2)
+        }
+        OdBotao("Trocar", aoTrocar, tipo = OdTipoBotao.Terciario, icone = Icones.Trocar)
+    }
+}
+
+/** Cabeçalho da folha com os detalhes de uma parada: número, nome, endereço e fechar. */
+@Composable
+fun CabecalhoDetalhes(rotulo: String, cor: Color, quadrado: Boolean, titulo: String, subtitulo: String?, aoFechar: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
+        NumeroParada(rotulo, cor, tamanho = 44.dp, quadrado = quadrado)
+        Column(Modifier.weight(1f)) { TextosParada(titulo, subtitulo, destaque = true) }
+        OdBotaoIcone(OdIcones.Fechar, "Fechar os detalhes", aoFechar)
+    }
+}
+
+/** Selos de trava à direita da parada: cadeado (travada num carro) e bandeira (última parada). */
+@Composable
+fun SelosTrava(p: Parada, modo: Modo, trava: Int = p.trava, ultima: Boolean = p.ultima) {
+    val c = OdTema.cores
+    Row(horizontalArrangement = Arrangement.spacedBy(OdEspacos.e1), verticalAlignment = Alignment.CenterVertically) {
+        if (ultima && !modo.destino) Icon(Icones.Bandeira, "Última parada", Modifier.size(20.dp), tint = c.primaria.texto)
+        if (trava > 0 && modo.comCarros) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(OdIcones.Cadeado, "Travada no carro $trava", Modifier.size(20.dp), tint = c.primaria.texto)
+            Text("$trava", style = OdTema.tipografia.labelLg, color = c.primaria.texto)
+        }
+    }
+}
+
+/** Marcador vazio do trajeto: contorno com uma letra (ponto ainda não escolhido) ou um "+". */
+@Composable
+private fun MarcadorVazio(letra: String?, quadrado: Boolean = false) {
+    val c = OdTema.cores
+    val forma = if (quadrado) RoundedCornerShape(10.dp) else CircleShape
+    Box(Modifier.size(34.dp).background(c.superficie, forma).border(2.dp, c.primaria.texto, forma), contentAlignment = Alignment.Center) {
+        if (letra != null) Text(letra, style = OdTema.tipografia.labelLg, color = c.primaria.texto)
+        else Icon(OdIcones.Somar, null, Modifier.size(18.dp), tint = c.primaria.texto)
+    }
+}
+
+/** Ações de uma parada (ou do ponto fixo) antes do cálculo, dentro da folha. */
+@Composable
+private fun DetalhesNoInicio(
+    p: Parada, modo: Modo, config: Configuracao, carros: Int,
+    aoTrocarPonto: () -> Unit, aoAjustar: () -> Unit, aoEditar: () -> Unit, aoMudar: (Parada) -> Unit,
+    aoSalvarLugar: () -> Unit, aoApagar: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
+        if (!p.partida && modo.comCarros) {
+            Text(modo.pessoasNaParada(p.pessoas).replaceFirstChar { it.uppercase() }, style = OdTema.tipografia.bodyMd, color = OdTema.cores.texto2)
+        }
+        if (!p.partida && (modo.comCarros || !modo.destino)) OdGrupoConfig("Travas") {
+            if (modo.comCarros) TravaNoCarro(p.trava, carros) { aoMudar(p.copy(trava = it)) }
+            if (!modo.destino) OdLinhaInterruptor(
+                "Travar como última parada", p.ultima, { aoMudar(p.copy(ultima = it)) },
+                descricao = "O carro que tiver esta parada termina nela", icone = Icones.Bandeira,
+            )
+        }
+        OdGrupoConfig(null) {
+            if (p.partida) OdLinhaAcao("Trocar ${modo.tituloPonto.lowercase()}", aoTrocarPonto, icone = Icones.Bandeira)
+            OdLinhaAcao(if (p.partida || !modo.comCarros) "Mudar o nome" else "Mudar nome e pessoas", aoEditar, icone = Icones.Lapis)
+            OdLinhaAcao("Ajustar no mapa", aoAjustar, icone = Icones.Pino)
+            OdLinhaAcao("Salvar nos lugares", aoSalvarLugar, icone = OdIcones.Estrela)
+            if (!p.partida) OdLinhaAcao("Apagar parada", aoApagar, icone = OdIcones.Lixeira, perigo = true)
+        }
+        if (!p.partida && modo.comCarros && p.trava > carros) {
+            OdAjuda("Esta parada está travada no carro ${p.trava}, mas a lista agora usa $carros ${if (carros == 1) "carro" else "carros"}.")
+        }
+    }
+}
+
+/** Escolha do carro em que a parada fica travada: Livre, 1, 2… */
+@Composable
+fun TravaNoCarro(trava: Int, carros: Int, aoMudar: (Int) -> Unit) {
+    if (carros <= 5) OdLinhaEmpilhada("Travar no carro", "A parada vai sempre nesse carro", icone = OdIcones.Cadeado) {
+        OdSegmentado(listOf(0 to "Livre") + (1..carros).map { it to "$it" }, trava.coerceAtMost(carros), aoMudar)
+    } else OdLinhaContador(
+        "Travar no carro", trava, aoMudar, min = 0, max = carros, passoSegurar = 1, icone = OdIcones.Cadeado,
+        descricao = if (trava == 0) "Livre" else "Sempre no carro $trava",
+    )
+}
+
 @Composable
 private fun DialogoEditarParada(p: Parada, modo: Modo, aoFechar: () -> Unit, aoSalvar: (Parada) -> Unit) {
     var nome by remember { mutableStateOf(p.nome) }
     var n by remember { mutableIntStateOf(p.pessoas) }
     OdDialogo(
-        if (p.partida) "Nome da partida" else "Parada", null, "Salvar",
+        if (p.partida) "Nome ${if (modo.destino) "do destino" else "da partida"}" else "Parada", null, "Salvar",
         aoConfirmar = { aoSalvar(p.copy(nome = nome.trim(), pessoas = n)) }, aoFechar = aoFechar,
     ) {
         CampoTexto(nome, { nome = it }, "Nome (opcional)", exemplo = p.endereco)
@@ -256,49 +393,24 @@ private fun DialogoEditarParada(p: Parada, modo: Modo, aoFechar: () -> Unit, aoS
     }
 }
 
-/** Modo (grupo ou entrega), lotação e número de carros. Só aparece depois que há paradas. */
+/** Lotação e número de carros. Só aparece depois que há paradas, e não na entrega. */
 @Composable
 private fun ControlesCarros(modelo: Modelo, paradas: List<Parada>) {
     val cfg by modelo.config.collectAsState()
     val total = paradas.sumOf { it.pessoas }
+    val auto = modelo.carrosAutomaticos(paradas, cfg)
+    val carros = modelo.carrosEmUso(paradas, cfg)
     Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
         OdTituloSecao("Carros")
-        Bloco {
-            Column(Modifier.padding(horizontal = OdEspacos.e3), verticalArrangement = Arrangement.spacedBy(OdEspacos.e1)) {
-                if (cfg.entrega) {
-                    Box(Modifier.padding(vertical = OdEspacos.e2)) {
-                        OdAjuda("Um carro só, sem limite de pessoas, passando por todas as paradas na melhor ordem.")
-                    }
-                } else {
-                    val auto = modelo.carrosAutomaticos(paradas, cfg)
-                    val carros = modelo.carrosEmUso(paradas, cfg)
-                    OdLinhaContador(
-                        "Lugares por carro", cfg.lotacaoAtual, { modelo.mudarConfig(cfg.copy(lotacao = it)) }, min = 1, max = 20, passoSegurar = 1,
-                        descricao = "$total ${if (total == 1) "pessoa" else "pessoas"} no total",
-                    )
-                    OdLinhaContador(
-                        "Carros", carros, { v -> modelo.mudarConfig(cfg.copy(carrosManual = if (v == auto) 0 else v)) }, min = 1, max = paradas.size, passoSegurar = 1,
-                        descricao = if (cfg.carrosManual == 0) "Calculado pela lotação" else "Escolhido por você (pela lotação: $auto)",
-                    )
-                }
-            }
+        OdGrupoConfig(null) {
+            OdLinhaContador(
+                "Lugares por carro", cfg.lotacaoAtual, { modelo.mudarConfig(cfg.copy(lotacao = it)) }, min = 1, max = 20, passoSegurar = 1,
+                descricao = "${pessoas(total)} no total", icone = Icones.Pessoas,
+            )
+            OdLinhaContador(
+                "Carros", carros, { v -> modelo.mudarConfig(cfg.copy(carrosManual = if (v == auto) 0 else v)) }, min = 1, max = paradas.size, passoSegurar = 1,
+                descricao = if (cfg.carrosManual == 0) "Calculado pela lotação" else "Escolhido por você (pela lotação: $auto)", icone = Icones.Carro,
+            )
         }
-    }
-}
-
-/** O tipo de cálculo em uso, no topo da lista, com o botão de trocar. */
-@Composable
-fun LinhaModo(modo: Modo, aoTrocar: () -> Unit) {
-    val c = OdTema.cores
-    Row(
-        Modifier.fillMaxWidth().background(c.superficie, RoundedCornerShape(OdRaios.painel)).padding(start = OdEspacos.e3, end = OdEspacos.e1, top = OdEspacos.e2, bottom = OdEspacos.e2),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3),
-    ) {
-        OdQuadroIcone(modo.icone, modo.cor(), 36.dp)
-        Column(Modifier.weight(1f)) {
-            Text("Tipo de cálculo", style = OdTema.tipografia.labelSm, color = c.texto2)
-            Text(modo.nome, style = OdTema.tipografia.titleSm, color = c.texto)
-        }
-        OdBotao("Trocar", aoTrocar, tipo = OdTipoBotao.Terciario, icone = Icones.Trocar)
     }
 }

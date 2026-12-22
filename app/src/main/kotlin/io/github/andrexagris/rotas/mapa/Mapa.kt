@@ -37,6 +37,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.andrexagris.opendesign.OdEspacos
 import io.github.andrexagris.opendesign.OdTema
@@ -69,12 +70,17 @@ class CameraMapa {
     fun mundoX(sx: Float) = (sx - largura / 2f) / escala + cx
     fun mundoY(sy: Float) = (altura / 2f - sy) / escala + cy
 
-    /** Enquadra a caixa (em metros) com uma margem em pixels. Se o tamanho da tela ainda não é conhecido, espera. */
-    fun enquadrar(minX: Float, minY: Float, maxX: Float, maxY: Float, margem: Float = 80f, escalaMax: Float = 1.5f) {
-        if (largura == 0 || altura == 0) { pendente = floatArrayOf(minX, minY, maxX, maxY, margem, escalaMax); return }
-        cx = (minX + maxX) / 2; cy = (minY + maxY) / 2
+    /**
+     * Enquadra a caixa (em metros) com uma margem em pixels, na faixa visível da tela: sem os [cima] pixels do
+     * topo (botões) e os [baixo] do pé (folha inferior). Se o tamanho da tela ainda não é conhecido, espera.
+     */
+    fun enquadrar(minX: Float, minY: Float, maxX: Float, maxY: Float, margem: Float = 80f, escalaMax: Float = 1.5f, cima: Float = 0f, baixo: Float = 0f) {
+        if (largura == 0 || altura == 0) { pendente = floatArrayOf(minX, minY, maxX, maxY, margem, escalaMax, cima, baixo); return }
+        val visivel = (altura - cima - baixo).coerceAtLeast(altura * 0.2f)
         val w = max(maxX - minX, 1f); val h = max(maxY - minY, 1f)
-        escala = min((largura - 2 * margem).coerceAtLeast(50f) / w, (altura - 2 * margem).coerceAtLeast(50f) / h).coerceIn(ESCALA_MIN, escalaMax)
+        escala = min((largura - 2 * margem).coerceAtLeast(50f) / w, (visivel - 2 * margem).coerceAtLeast(50f) / h).coerceIn(ESCALA_MIN, escalaMax)
+        cx = (minX + maxX) / 2
+        cy = (minY + maxY) / 2 - (altura / 2f - cima - visivel / 2f) / escala
         versao++
     }
 
@@ -86,7 +92,7 @@ class CameraMapa {
 
     internal fun tamanho(w: Int, h: Int) {
         largura = w; altura = h
-        pendente?.let { pendente = null; enquadrar(it[0], it[1], it[2], it[3], it[4], it[5]) }
+        pendente?.let { pendente = null; enquadrar(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7]) }
     }
 
     internal fun mover(pan: Offset, zoom: Float, centro: Offset) {
@@ -165,8 +171,11 @@ class DesenhoMapa(val cidade: Cidade) {
     }
 }
 
-/** Marcador numerado (parada) ou de partida. */
-data class Marcador(val x: Float, val y: Float, val rotulo: String, val cor: Color, val partida: Boolean = false, val destaque: Boolean = false)
+/** Marcador numerado (parada) ou de partida/destino (quadrado). [ultima]: selo de parada travada como a última. */
+data class Marcador(
+    val x: Float, val y: Float, val rotulo: String, val cor: Color,
+    val partida: Boolean = false, val destaque: Boolean = false, val ultima: Boolean = false, val apagado: Boolean = false,
+)
 
 /** Linha desenhada sobre o mapa (trajeto de um carro): pontos x, y alternados, em metros. */
 data class Linha(val pontos: FloatArray, val cor: Color)
@@ -192,6 +201,9 @@ fun Mapa(
     aoArrastar: (indice: Int, x: Float, y: Float) -> Unit = { _, _, _ -> },
     aoSoltar: () -> Unit = {},
     aoTocar: ((x: Float, y: Float) -> Unit)? = null,
+    aoTocarMarcador: ((indice: Int) -> Unit)? = null,
+    /** Distância do crédito do OpenStreetMap até o pé do mapa (para ficar acima de uma folha inferior). */
+    creditoBaixo: Dp = 0.dp,
     descricao: String = "Mapa",
     sobre: @Composable BoxScope.() -> Unit = {},
 ) {
@@ -201,11 +213,17 @@ fun Mapa(
     val aoArr by rememberUpdatedState(aoArrastar)
     val aoSol by rememberUpdatedState(aoSoltar)
     val aoToq by rememberUpdatedState(aoTocar)
+    val aoToqM by rememberUpdatedState(aoTocarMarcador)
+    val marc by rememberUpdatedState(marcadores)
 
     val tinta = remember(c) {
         Tinta(
             fundo = c.fundo.toArgb(),
-            vias = intArrayOf(c.borda.toArgb(), c.bordaControle.toArgb(), c.texto3.toArgb(), c.texto2.toArgb()),
+            // vias em tons discretos: o que chama a atenção são os marcadores e os trajetos
+            vias = intArrayOf(
+                c.borda.copy(alpha = 0.7f).toArgb(), c.borda.toArgb(),
+                androidx.compose.ui.graphics.lerp(c.borda, c.texto3, 0.3f).toArgb(), androidx.compose.ui.graphics.lerp(c.borda, c.texto3, 0.6f).toArgb(),
+            ),
             texto = c.texto2.toArgb(),
             contorno = c.primaria.texto.toArgb(),
             densidade = dens,
@@ -260,7 +278,15 @@ fun Mapa(
                                 ev.changes.forEach { it.consume() }
                             }
                         }
-                        if (!moveu && !multi) aoToq?.invoke(camera.mundoX(down.position.x), camera.mundoY(down.position.y))
+                        if (!moveu && !multi) {
+                            val m = marc
+                            val toque = aoToqM
+                            val perto = if (toque == null) null else m.indices.filter { !m[it].apagado }.minByOrNull { i ->
+                                hypot(camera.telaX(m[i].x) - down.position.x, camera.telaY(m[i].y) - down.position.y)
+                            }?.takeIf { i -> hypot(camera.telaX(m[i].x) - down.position.x, camera.telaY(m[i].y) - down.position.y) < 26 * dens }
+                            if (perto != null) toque?.invoke(perto)
+                            else aoToq?.invoke(camera.mundoX(down.position.x), camera.mundoY(down.position.y))
+                        }
                     }
                 },
         ) {
@@ -274,7 +300,7 @@ fun Mapa(
         Text(
             "© colaboradores do OpenStreetMap",
             style = OdTema.tipografia.labelSm, color = c.texto2,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(OdEspacos.e1)
+            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = creditoBaixo).padding(OdEspacos.e1)
                 .background(c.fundo.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
         )
     }
@@ -314,7 +340,7 @@ private fun desenharMapa(
         val minimo = floatArrayOf(0.35f, 0.05f, 0f, 0f) // escala mínima de cada grupo
         for (g in 0..3) {
             if (e < minimo[g]) continue
-            t.via.color = t.vias[g]
+            t.via.color = if (linhas.isEmpty()) t.vias[g] else (t.vias[g] and 0x00FFFFFF) or (((t.vias[g] ushr 24) * 0.6f).toInt() shl 24)
             t.via.strokeWidth = larguras[g] * zoomLargura * d / e
             for (b in desenho.caminhos.indices) {
                 val p = desenho.caminhos[b][g] ?: continue
@@ -349,9 +375,9 @@ private fun desenharMapa(
         if (l.pontos.size < 4) continue
         t.caminho.reset(); t.caminho.moveTo(l.pontos[0], l.pontos[1])
         for (k in 2 until l.pontos.size step 2) t.caminho.lineTo(l.pontos[k], l.pontos[k + 1])
-        t.linha.color = t.fundo; t.linha.strokeWidth = 7f * d / e
+        t.linha.color = t.fundo; t.linha.strokeWidth = 9.5f * d / e
         nc.drawPath(t.caminho, t.linha)
-        t.linha.color = l.cor.toArgb(); t.linha.strokeWidth = 4.5f * d / e
+        t.linha.color = l.cor.toArgb(); t.linha.strokeWidth = 6f * d / e
         nc.drawPath(t.caminho, t.linha)
     }
     nc.restore()
@@ -360,17 +386,30 @@ private fun desenharMapa(
     if (desenho != null && e > 0.35f) desenharRotulos(nc, cam, desenho, t, vx0, vx1, vy0, vy1)
 
     // marcadores
-    for (m in marcadores) {
+    // os apagados primeiro, o destacado por último (fica por cima)
+    for (m in marcadores.sortedBy { (if (m2(it)) 0 else 1) + (if (it.destaque) 2 else 0) }) {
         val sx = cam.telaX(m.x); val sy = cam.telaY(m.y)
         if (sx < -40 || sx > w + 40 || sy < -40 || sy > h + 40) continue
-        val r = (if (m.destaque) 15f else 12.5f) * d
-        t.cheio.color = t.fundo
-        if (m.partida) nc.drawRoundRect(sx - r - 2 * d, sy - r - 2 * d, sx + r + 2 * d, sy + r + 2 * d, 5 * d, 5 * d, t.cheio)
-        else nc.drawCircle(sx, sy, r + 2 * d, t.cheio)
-        t.cheio.color = m.cor.toArgb()
-        if (m.partida) nc.drawRoundRect(sx - r, sy - r, sx + r, sy + r, 4 * d, 4 * d, t.cheio) else nc.drawCircle(sx, sy, r, t.cheio)
+        val r = (if (m.destaque) 18f else 14.5f) * d
+        val cor = if (m.apagado) (m.cor.toArgb() and 0x00FFFFFF) or 0x66000000 else m.cor.toArgb()
+        t.cheio.color = if (m.destaque) t.texto else t.fundo
+        val borda = if (m.destaque) 3f * d else 2f * d
+        if (m.partida) nc.drawRoundRect(sx - r - borda, sy - r - borda, sx + r + borda, sy + r + borda, 6 * d, 6 * d, t.cheio)
+        else nc.drawCircle(sx, sy, r + borda, t.cheio)
+        t.cheio.color = cor
+        if (m.partida) nc.drawRoundRect(sx - r, sy - r, sx + r, sy + r, 5 * d, 5 * d, t.cheio) else nc.drawCircle(sx, sy, r, t.cheio)
         t.numero.color = if (androidx.core.graphics.ColorUtils.calculateLuminance(m.cor.toArgb()) > 0.4) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
-        nc.drawText(m.rotulo, sx, sy + 4.5f * d, t.numero)
+        t.numero.textSize = (if (m.destaque) 16f else 14f) * d
+        nc.drawText(m.rotulo, sx, sy + t.numero.textSize * 0.36f, t.numero)
+        if (m.ultima) {
+            // selo de "última parada": bandeirinha num círculo no canto de cima à direita
+            val bx = sx + r * 0.8f; val by = sy - r * 0.8f; val br = 7.5f * d
+            t.cheio.color = t.fundo; nc.drawCircle(bx, by, br + 1.5f * d, t.cheio)
+            t.cheio.color = t.texto; nc.drawCircle(bx, by, br, t.cheio)
+            t.cheio.color = t.fundo
+            nc.drawRect(bx - 3f * d, by - 4f * d, bx - 2f * d, by + 4.5f * d, t.cheio)
+            nc.drawRect(bx - 2f * d, by - 4f * d, bx + 3.5f * d, by + 0.5f * d, t.cheio)
+        }
     }
 
     // pinos e cantos arrastáveis
@@ -399,6 +438,8 @@ private fun desenharMapa(
         }
     }
 }
+
+private fun m2(m: Marcador) = m.apagado
 
 private fun desenharRotulos(nc: android.graphics.Canvas, cam: CameraMapa, desenho: DesenhoMapa, t: Tinta, vx0: Float, vx1: Float, vy0: Float, vy1: Float) {
     val c = desenho.cidade
