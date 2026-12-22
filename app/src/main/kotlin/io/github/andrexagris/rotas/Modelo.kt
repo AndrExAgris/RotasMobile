@@ -115,6 +115,9 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     val calculo = _calculo.asStateFlow()
     private val _calculando = MutableStateFlow(false)
     val calculando = _calculando.asStateFlow()
+    /** Paradas cujo endereço já foi copiado no resultado atual (para seguir a ordem no Uber). */
+    private val _copiadas = MutableStateFlow<Set<Long>>(emptySet())
+    val copiadas = _copiadas.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -357,6 +360,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 _calculo.value = Calculo(partida, lista, r, trajetos, cfg.modo)
+                _copiadas.value = emptySet()
                 null
             }
         } finally {
@@ -385,6 +389,8 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     }
 
     fun descartarCalculo() { _calculo.value = null }
+
+    fun marcarCopiada(id: Long) { _copiadas.value = _copiadas.value + id }
 
     // ---------------- Backup ----------------
 

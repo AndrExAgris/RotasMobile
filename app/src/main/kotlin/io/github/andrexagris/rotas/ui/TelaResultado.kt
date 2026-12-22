@@ -70,6 +70,7 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
     val escopo = rememberCoroutineScope()
     val todas by modelo.paradasTodas.collectAsState()
     val calculando by modelo.calculando.collectAsState()
+    val copiadas by modelo.copiadas.collectAsState()
     val modo = calculo.modo
     var alt by remember(calculo) { mutableIntStateOf(0) }
     val solucoes = calculo.resultado.solucoes
@@ -115,6 +116,13 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
         )
     }
     LaunchedEffect(calculo, alt, folhaPx > 0f) { if (folhaPx > 0f) enquadrar() }
+
+    fun copiarParada(p: Parada) {
+        val (r, k) = posicao[p.id] ?: return
+        copiar(contexto, enderecoParaColar(aberta, p))
+        modelo.marcarCopiada(p.id)
+        toasts.mostrar(if (sol.rotas.size > 1) "Carro ${r.carro}: parada ${k + 1} copiada" else "Parada ${k + 1} copiada")
+    }
 
     fun mudarTravas(p: Parada, trava: Int? = null, ultima: Boolean? = null) {
         escopo.launch { modelo.mudarTravas(p, trava, ultima)?.let { toasts.mostrar(it, OdTipoToast.Erro) } }
@@ -176,6 +184,10 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
                         )
                     }
                     Text("Ao travar ou destravar, o cálculo é refeito na hora.", style = OdTema.tipografia.bodySm, color = c.texto3)
+                    OdBotao(
+                        if (sel.id in copiadas) "Copiar o endereço de novo" else "Copiar o endereço", { copiarParada(sel) },
+                        Modifier.fillMaxWidth(), OdTipoBotao.Secundario, icone = OdIcones.Copiar,
+                    )
                 }
             }
             return@TelaMapaFolha
@@ -187,10 +199,7 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
             CartaoCarro(
                 r, cores[r.carro]!!, r.paradas.map { calculo.paradas[it] }, calculo, mostrarCarro = !modo.entrega,
                 travaDe = ::travaDe, ultimaDe = ::ultimaDe, aoTocar = { selecionar(it) },
-                aoCopiarTodos = {
-                    copiar(contexto, r.paradas.joinToString("\n") { enderecoParaColar(aberta, calculo.paradas[it]) })
-                    toasts.mostrar("Endereços do carro ${r.carro} copiados, em ordem.")
-                },
+                copiadas = copiadas, aoCopiar = { copiarParada(it) },
             )
         }
     }
@@ -229,7 +238,7 @@ private fun CabecalhoResultado(calculo: Calculo, sol: Solucao, solucoes: List<So
 private fun CartaoCarro(
     r: RotaCarro, cor: Color, paradas: List<Parada>, calculo: Calculo, mostrarCarro: Boolean,
     travaDe: (Parada) -> Int, ultimaDe: (Parada) -> Boolean, aoTocar: (Parada) -> Unit,
-    aoCopiarTodos: () -> Unit,
+    copiadas: Set<Long>, aoCopiar: (Parada) -> Unit,
 ) {
     val c = OdTema.cores
     val modo = calculo.modo
@@ -261,17 +270,24 @@ private fun CartaoCarro(
                 }
                 k++
             }
+            // a próxima a copiar, para seguir a ordem: copia, cola no Uber, volta e copia a seguinte
+            val proxima = paradas.firstOrNull { it.id !in copiadas }?.id
             paradas.forEachIndexed { i, p ->
+                val copiada = p.id in copiadas
                 val sub = buildList {
+                    if (copiada) add("copiada")
                     if (p.nome.isNotBlank()) add(p.endereco)
                     if (modo.comCarros) add(modo.pessoasNaParada(p.pessoas))
                 }.joinToString(" · ").ifBlank { null }
                 ItemTrajeto(
                     k == 0, k == total - 1, linha, vao = 0.dp,
-                    marcador = { NumeroParada("${i + 1}", cor) },
+                    marcador = { NumeroParada("${i + 1}", if (copiada) cor.copy(alpha = 0.45f) else cor) },
                     aoClicar = { aoTocar(p) }, rotulo = "Parada ${i + 1}: ${p.titulo}",
-                    fim = { SelosTrava(p, modo, travaDe(p), ultimaDe(p)) },
-                ) { TextosParada(p.titulo, sub) }
+                    fim = {
+                        SelosTrava(p, modo, travaDe(p), ultimaDe(p))
+                        BotaoCopiar(copiada, p.id == proxima, "Copiar o endereço da parada ${i + 1}") { aoCopiar(p) }
+                    },
+                ) { TextosParada(p.titulo, sub, apagado = copiada) }
                 k++
             }
             if (modo.destino) {
@@ -280,9 +296,26 @@ private fun CartaoCarro(
                 }
             }
         }
-        Box(Modifier.padding(horizontal = OdEspacos.e3)) {
-            OdBotao("Copiar endereços em ordem", aoCopiarTodos, Modifier.fillMaxWidth(), OdTipoBotao.Secundario, icone = OdIcones.Copiar)
-        }
+    }
+}
+
+/**
+ * Copiar o endereço de uma parada. A próxima da ordem fica destacada; as já copiadas mostram o visto (e
+ * continuam tocáveis, para copiar de novo).
+ */
+@Composable
+private fun BotaoCopiar(copiada: Boolean, proxima: Boolean, descricao: String, aoClicar: () -> Unit) {
+    val c = OdTema.cores
+    Box(
+        Modifier.size(44.dp).clip(CircleShape)
+            .background(if (proxima) c.primaria.cor else androidx.compose.ui.graphics.Color.Transparent)
+            .odClicavel(aoClicar, rotulo = if (copiada) "$descricao (já copiada)" else descricao, linha = false),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (copiada) Icones.Conferido else OdIcones.Copiar, null, Modifier.size(22.dp),
+            tint = when { proxima -> c.primaria.sobre; copiada -> c.primaria.texto; else -> c.texto2 },
+        )
     }
 }
 
