@@ -8,7 +8,7 @@ Este projeto usa o Open Design. A versão em uso está em `OPEN-DESIGN-VERSAO` e
 
 No início de qualquer tarefa, antes do que foi pedido:
 
-1. Atualize o clone (`git -C ~/code/OpenDesign pull --ff-only`, se houver rede) e compare o `OPEN-DESIGN-VERSAO` com `~/code/OpenDesign/VERSION`.
+1. Atualize o clone (`git -C ~/Projetos/OpenDesign pull --ff-only`, se houver rede) e compare o `OPEN-DESIGN-VERSAO` com `~/Projetos/OpenDesign/VERSION`.
 2. Se a do projeto for mais antiga, leia o `CHANGELOG.md` do OpenDesign de todas as versões depois dela, reinstale a cópia (na raiz do OpenDesign: `python3 ferramentas/instalar.py android ../RotasMobile/opendesign`), faça o que a seção "Nos projetos" de cada versão pede (da mais antiga para a mais nova), confira o build e os testes e grave a versão nova no `OPEN-DESIGN-VERSAO`.
 3. Só depois siga com a tarefa pedida, e conte na resposta que o Open Design foi atualizado.
 
