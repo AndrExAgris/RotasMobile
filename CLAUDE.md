@@ -17,4 +17,4 @@ No início de qualquer tarefa, antes do que foi pedido:
 - `nucleo/`: lógica pura em Kotlin/JVM (leitura do OpenStreetMap, grafo, endereços, Dijkstra, Held-Karp, divisão em carros), com testes: `./gradlew :nucleo:test`.
 - `app/`: o app Android (telas, mapa desenhado no Canvas, Room).
 - Release: enviar uma tag `vX.Y.Z` gera o APK assinado no GitHub Actions (`.github/workflows/release.yml`). Suba `versionCode` e `versionName` em `app/build.gradle.kts` antes.
-- Chave de assinatura (temporária, fase de testes): `~/Documents/Backup/ChavesApps/RotasMobile/`, nunca no repositório.
+- Chave de assinatura (temporária, fase de testes): `~/ChavesApps/RotasMobile/`, nunca no repositório.
