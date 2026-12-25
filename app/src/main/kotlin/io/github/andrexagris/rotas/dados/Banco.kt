@@ -88,6 +88,7 @@ interface ParadaDao {
     @Query("SELECT * FROM parada ORDER BY ordem") fun todas(): Flow<List<Parada>>
     @Query("SELECT * FROM parada ORDER BY ordem") suspend fun lista(): List<Parada>
     @Insert suspend fun inserir(p: Parada): Long
+    @Insert suspend fun inserirVarias(p: List<Parada>)
     @Update suspend fun atualizar(p: Parada)
     @Update suspend fun atualizarVarias(p: List<Parada>)
     @Delete suspend fun apagar(p: Parada)

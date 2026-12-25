@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.andrexagris.opendesign.OdAjuda
 import io.github.andrexagris.opendesign.OdBotao
@@ -76,6 +78,7 @@ fun TelaInicio(
     aoEscolher: (Objetivo) -> Unit,
     aoVerResultado: () -> Unit,
     aoNovoCalculo: () -> Unit,
+    aoDesfazerNovo: () -> Unit,
     aoTrocarModo: () -> Unit,
 ) {
     val c = OdTema.cores
@@ -129,13 +132,6 @@ fun TelaInicio(
     // enquadra ao abrir e quando muda o número de pontos
     LaunchedEffect(aberta, marcadores.size, todas != null, folhaPx > 0f) { if (todas != null && folhaPx > 0f) enquadrar() }
 
-    val falta = when {
-        partida == null && paradas.isEmpty() -> "Escolha ${modo.oPonto} e adicione as paradas."
-        partida == null -> modo.faltaPonto
-        paradas.isEmpty() -> "Adicione pelo menos uma parada."
-        else -> null
-    }
-
     TelaMapaFolha(
         folha, toasts, barra,
         mapa = { alturaFolha ->
@@ -165,17 +161,24 @@ fun TelaInicio(
             ) { selecionada = null }
             else CabecalhoLista(modo, paradas, modelo.carrosEmUso(paradas, config), aoTrocarModo)
         },
+        // o botão principal é sempre o próximo passo; com tudo pronto, calcular fica ao lado de adicionar mais uma
         rodape = {
-            OdBotao(
-                "Calcular", {
-                    escopo.launch {
-                        val erro = modelo.calcular()
-                        if (erro != null) toasts.mostrar(erro, OdTipoToast.Erro) else aoVerResultado()
-                    }
-                },
-                Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = Icones.Rota, habilitado = falta == null, carregando = calculando,
-            )
-            if (falta != null) OdAjuda(falta)
+            when {
+                partida == null -> OdBotao(modo.botaoEscolherPonto, { aoEscolher(Objetivo.Partida) }, Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = Icones.Bandeira)
+                paradas.isEmpty() -> OdBotao("Adicionar parada", { aoEscolher(Objetivo.NovaParada) }, Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = OdIcones.Somar)
+                else -> Row(horizontalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
+                    OdBotao("Parada", { aoEscolher(Objetivo.NovaParada) }, Modifier.semantics { contentDescription = "Adicionar parada" }, icone = OdIcones.Somar)
+                    OdBotao(
+                        "Calcular", {
+                            escopo.launch {
+                                val erro = modelo.calcular()
+                                if (erro != null) toasts.mostrar(erro, OdTipoToast.Erro) else aoVerResultado()
+                            }
+                        },
+                        Modifier.weight(1f), OdTipoBotao.Primario, icone = Icones.Rota, carregando = calculando,
+                    )
+                }
+            }
         },
     ) {
         if (sel != null) {
@@ -267,7 +270,7 @@ fun TelaInicio(
         aoConfirmar = {
             confirmarNovo = false
             val antes = modelo.novoCalculo()
-            toasts.mostrar("Lista apagada.", acao = "Desfazer", aoAgir = { modelo.restaurarParadas(antes) })
+            toasts.mostrar("Lista apagada.", acao = "Desfazer", aoAgir = { modelo.desfazer(antes); aoDesfazerNovo() })
             aoNovoCalculo()
         },
         aoFechar = { confirmarNovo = false },
@@ -278,7 +281,7 @@ fun TelaInicio(
         aoConfirmar = {
             confirmarLimpar = false
             val antes = modelo.limparParadas()
-            toasts.mostrar("Paradas apagadas.", acao = "Desfazer", aoAgir = { modelo.restaurarParadas(antes) })
+            toasts.mostrar("Paradas apagadas.", acao = "Desfazer", aoAgir = { modelo.desfazer(antes) })
         },
         aoFechar = { confirmarLimpar = false }, destrutivo = true,
     )

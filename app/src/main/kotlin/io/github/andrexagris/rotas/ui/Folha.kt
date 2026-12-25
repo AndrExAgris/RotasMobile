@@ -201,7 +201,8 @@ fun TelaMapaFolha(
                         Modifier.fillMaxWidth().height(22.dp)
                             .odClicavel({
                                 escopo.launch { estado.irPara(if (estado.fracao < EstadoFolha.ABERTA - 0.05f) EstadoFolha.ABERTA else EstadoFolha.MEIO) }
-                            }, rotulo = "Abrir ou recolher a lista", linha = false),
+                            }, rotulo = "Abrir ou recolher a lista", linha = false)
+                            .semantics { contentDescription = "Lista" },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(Modifier.width(40.dp).height(4.dp).background(c.bordaControle, CircleShape))
@@ -232,7 +233,7 @@ fun BotaoMapa(icone: ImageVector, descricao: String, aoClicar: () -> Unit, modif
     val c = OdTema.cores
     Box(
         modifier.size(48.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(c.superficieElevada)
-            .odClicavel(aoClicar, rotulo = descricao, linha = false),
+            .odClicavel(aoClicar, linha = false).semantics { contentDescription = descricao },
         contentAlignment = Alignment.Center,
     ) { Icon(icone, null, Modifier.size(22.dp), tint = c.texto) }
 }

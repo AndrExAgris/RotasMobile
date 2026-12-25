@@ -100,7 +100,7 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
                 } else if (ab != null) {
                     TelaInicio(
                         modelo, ab, toasts, barra, aoEscolher = { objetivoChave = it.chave }, aoVerResultado = { verResultado = true },
-                        aoNovoCalculo = { escolhaModo = "novo" }, aoTrocarModo = { escolhaModo = "trocar" },
+                        aoNovoCalculo = { escolhaModo = "novo" }, aoDesfazerNovo = { escolhaModo = null }, aoTrocarModo = { escolhaModo = "trocar" },
                     )
                 } else OdTelaApp("Rotas", toasts = toasts, barraInferior = barra) { padding ->
                     Column(

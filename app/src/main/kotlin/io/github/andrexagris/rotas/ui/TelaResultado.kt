@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.andrexagris.opendesign.OdBotao
 import io.github.andrexagris.opendesign.OdEspacos
@@ -309,7 +311,7 @@ private fun BotaoCopiar(copiada: Boolean, proxima: Boolean, descricao: String, a
     Box(
         Modifier.size(44.dp).clip(CircleShape)
             .background(if (proxima) c.primaria.cor else androidx.compose.ui.graphics.Color.Transparent)
-            .odClicavel(aoClicar, rotulo = if (copiada) "$descricao (já copiada)" else descricao, linha = false),
+            .odClicavel(aoClicar, linha = false).semantics { contentDescription = if (copiada) "$descricao (já copiada)" else descricao },
         contentAlignment = Alignment.Center,
     ) {
         Icon(

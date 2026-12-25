@@ -285,22 +285,29 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { banco.paradas().inserir(p); _calculo.value = null }
     }
 
-    /** Limpa a lista (mantém a partida) e devolve o que foi apagado, para o Desfazer. */
-    fun limparParadas(): List<Parada> {
-        val antes = paradas
-        viewModelScope.launch { banco.paradas().limparParadas(); _calculo.value = null }
+    /** O que sai numa limpeza, para o Desfazer: as paradas e as escolhas de carros que valiam para elas. */
+    class ListaAntes(val paradas: List<Parada>, val config: Configuracao)
+
+    /** Limpa a lista (mantém a partida e os lugares por carro) e devolve o que foi apagado. */
+    fun limparParadas(): ListaAntes {
+        val antes = ListaAntes(paradas, _config.value)
+        mudarConfig(antes.config.copy(carrosManual = 0))
+        viewModelScope.launch { banco.paradas().limparParadas() }
         return antes
     }
 
-    /** Começa um cálculo novo: apaga o ponto fixo e as paradas e devolve o que foi apagado, para o Desfazer. */
-    fun novoCalculo(): List<Parada> {
-        val antes = paradasTodas.value.orEmpty()
-        viewModelScope.launch { banco.paradas().limparTudo(); _calculo.value = null }
+    /** Começa um cálculo novo: ponto fixo, paradas, lotação e carros voltam ao começo. Devolve o que foi apagado. */
+    fun novoCalculo(): ListaAntes {
+        val antes = ListaAntes(paradasTodas.value.orEmpty(), _config.value)
+        mudarConfig(antes.config.copy(lotacao = 0, carrosManual = 0))
+        viewModelScope.launch { banco.paradas().limparTudo() }
         return antes
     }
 
-    fun restaurarParadas(lista: List<Parada>) {
-        viewModelScope.launch { lista.forEach { banco.paradas().inserir(it) } }
+    fun desfazer(antes: ListaAntes) {
+        // a lotação padrão pode ter mudado nas Configurações nesse meio tempo: ela fica
+        mudarConfig(antes.config.copy(lotacaoPadrao = _config.value.lotacaoPadrao))
+        viewModelScope.launch { banco.paradas().inserirVarias(antes.paradas) }
     }
 
     // ---------------- Lugares ----------------

@@ -45,4 +45,25 @@ class FluxosTest : BaseTelas() {
         assertTrue(paradas().first { it.nome == "Padaria" }.endereco.contains("Blumenau"))
         esperar("lugar salvo") { runBlocking { banco.lugares().lista() }.any { it.nome == "Padaria" } }
     }
+
+    @Test fun novoCalculoRecomecaTudoEDesfazVolta() {
+        prepararCidade()
+        gravar(listOf(parada(-1, "UDESC", 0.0, 900.0), parada(0, "João", 700.0, 500.0), parada(1, "Maria", -600.0, 300.0)))
+        ajustes.modo = "partida"; ajustes.lotacao = 2; ajustes.carros = 2
+        abrir(); esperarTexto("2 carros")
+        tocar("Novo cálculo", parte = true); tocar("Começar")
+        esperarTexto("Que tipo de rota?")
+        assertEquals(0 to 0, ajustes.lotacao to ajustes.carros)
+        tocar("Desfazer")
+        esperarTexto("2 carros"); esperarTexto("UDESC")
+        assertEquals(3, paradas().size)
+        assertEquals(2 to 2, ajustes.lotacao to ajustes.carros)
+    }
+
+    @Test fun oBotaoPrincipalMostraOProximoPasso() {
+        prepararCidade(); ajustes.modo = "partida"
+        gravar(listOf(parada(-1, "UDESC", 0.0, 900.0)))
+        abrir(); esperarTexto("UDESC")
+        assertTrue(existe("Adicionar parada")); assertTrue(!existe("Calcular"))
+    }
 }
