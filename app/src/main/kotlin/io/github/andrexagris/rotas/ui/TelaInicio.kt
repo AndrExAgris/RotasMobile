@@ -255,7 +255,7 @@ fun TelaInicio(
                             marcador = { NumeroParada("${i + 1}", corParadaLivre()) },
                             aoClicar = { selecionar(p) }, rotulo = "Parada ${i + 1}: ${p.titulo}",
                             fim = { SelosTrava(p, modo) },
-                        ) { TextosParada(p.titulo, sub) }
+                        ) { TextosParada(p.titulo, sub, linhasTitulo = if (p.nome.isBlank()) 2 else 1) }
                     }
                     else -> ItemTrajeto(
                         primeiro, ultimo, linha, tracejadoAcima = true, tracejadoAbaixo = modo.destino,
@@ -335,7 +335,7 @@ private fun CabecalhoLista(modo: Modo, paradas: List<Parada>, carros: Int, aoTro
 fun CabecalhoDetalhes(rotulo: String, cor: Color, quadrado: Boolean, titulo: String, subtitulo: String?, aoFechar: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
         NumeroParada(rotulo, cor, tamanho = 44.dp, quadrado = quadrado)
-        Column(Modifier.weight(1f)) { TextosParada(titulo, subtitulo, destaque = true) }
+        Column(Modifier.weight(1f)) { TextosParada(titulo, subtitulo, destaque = true, linhasTitulo = if (subtitulo == null) 2 else 1) }
         OdBotaoIcone(OdIcones.Fechar, "Fechar os detalhes", aoFechar)
     }
 }

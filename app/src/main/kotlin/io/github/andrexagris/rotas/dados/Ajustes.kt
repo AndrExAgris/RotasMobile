@@ -29,6 +29,17 @@ class Ajustes(contexto: Context) {
         get() = sp.getString("modo", null) ?: if (sp.getBoolean("entrega", false)) "entrega" else "partida"
         set(v) = sp.edit().putString("modo", v).apply()
 
+    /** Resultado na tela quando o app saiu: hora do cálculo (0 = nenhum), alternativa e o que já foi copiado. */
+    var resultadoEm: Long
+        get() = sp.getLong("resultadoEm", 0)
+        set(v) = sp.edit().putLong("resultadoEm", v).apply()
+    var alternativa: Int
+        get() = sp.getInt("alternativa", 0)
+        set(v) = sp.edit().putInt("alternativa", v).apply()
+    var copiadas: Set<Long>
+        get() = sp.getStringSet("copiadas", null).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+        set(v) = sp.edit().putStringSet("copiadas", v.map { "$it" }.toSet()).apply()
+
     val escolheuModo get() = sp.contains("modo") || sp.contains("entrega")
 
     fun exportar(): Map<String, Any> = mapOf("lotacaoPadrao" to lotacaoPadrao, "lotacao" to lotacao, "carros" to carros, "modo" to modo)

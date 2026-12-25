@@ -111,4 +111,45 @@ class FluxosTest : BaseTelas() {
         esperarTexto("Travar como última parada")
         assertTrue(!existe("Recalcular"))
     }
+
+    private fun resultado(modo: String) {
+        prepararCidade(); ajustes.modo = modo; ajustes.lotacao = 4; ajustes.carros = 2
+        gravar(listOf(
+            parada(-1, "UDESC", 0.0, 900.0, "Rua Paulo Malschitzki, 200"), parada(0, "A", 700.0, 500.0, "Rua A, 1"),
+            parada(1, "B", 800.0, 300.0, "Rua B, 2"), parada(2, "C", -900.0, -300.0, "Rua C, 3"),
+        ))
+        abrir(); tocar("Calcular"); esperarTexto("Distância total")
+    }
+
+    @Test fun copiarUmPorUmNoMesmoBotao() {
+        resultado("destino")
+        val copiados = ArrayList<String>()
+        repeat(5) { tocar("Copiar carro", parte = true); copiados.add(copiado()!!) }
+        // cada carro termina no destino, que também precisa ir para o Uber
+        assertEquals("Rua Paulo Malschitzki, 200, Joinville", copiados.last())
+        assertEquals(2, copiados.count { it.startsWith("Rua Paulo") })
+        assertEquals(setOf("Rua A, 1, Joinville", "Rua B, 2, Joinville", "Rua C, 3, Joinville"), copiados.filter { !it.startsWith("Rua Paulo") }.toSet())
+        esperarTexto("Todos os endereços foram copiados")
+        assertTrue(!existe("Copiar carro"))
+    }
+
+    @Test fun umCarroEmDestaque() {
+        resultado("partida")
+        tocar("Carro 1"); esperarTexto("Só este carro no mapa"); foto("20-foco")
+        tocar("Copiar carro 1, parada 1"); foto("21-copiada")
+    }
+
+    /** Copiou, foi para o Uber e o Android fechou o Rotas: ao abrir de novo, está tudo como estava. */
+    @Test fun voltarDoUberRetomaOResultado() {
+        prepararCidade(); ajustes.modo = "partida"; ajustes.lotacao = 4; ajustes.carros = 2
+        gravar(listOf(parada(-1, "UDESC", 0.0, 900.0), parada(0, "A", 700.0, 500.0), parada(1, "B", 800.0, 300.0), parada(2, "C", -900.0, -300.0)))
+        ajustes.resultadoEm = System.currentTimeMillis() - 60_000; ajustes.alternativa = 1
+        ajustes.copiadas = setOf(paradas().first { it.nome == "C" }.id)
+        abrir(); esperarTexto("Distância total"); esperarTexto("Copiar carro 1, parada 1")
+        tocarAcao("Abrir ou recolher a lista"); esperarTexto("copiada")
+        assertEquals(1, ajustes.alternativa)
+        assertEquals(1, ajustes.copiadas.size)
+        tocar("Voltar para a lista", parte = true); esperarTexto("Calcular")
+        assertEquals(0L, ajustes.resultadoEm)
+    }
 }

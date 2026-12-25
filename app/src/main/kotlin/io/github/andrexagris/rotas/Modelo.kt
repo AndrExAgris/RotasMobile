@@ -122,6 +122,30 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     /** Paradas cujo endereço já foi copiado no resultado atual (para seguir a ordem no Uber). */
     private val _copiadas = MutableStateFlow<Set<Long>>(emptySet())
     val copiadas = _copiadas.asStateFlow()
+    private val _alternativa = MutableStateFlow(0)
+    val alternativa = _alternativa.asStateFlow()
+    private val _vendoResultado = MutableStateFlow(false)
+    val vendoResultado = _vendoResultado.asStateFlow()
+
+    /** A lista ou os ajustes mudaram: o resultado não vale mais. */
+    private fun invalidar() { _calculo.value = null; fecharResultado() }
+
+    fun abrirResultado() { if (_calculo.value != null) { _vendoResultado.value = true; ajustes.resultadoEm = System.currentTimeMillis() } }
+    fun fecharResultado() { _vendoResultado.value = false; ajustes.resultadoEm = 0 }
+    fun escolherAlternativa(i: Int) { _alternativa.value = i; ajustes.alternativa = i }
+
+    /**
+     * Quem copia um endereço vai para o Uber, e o Android pode fechar o Rotas nesse meio tempo: ao voltar (em até
+     * 3 horas), refaz o cálculo e retoma a mesma alternativa, com o que já foi copiado.
+     */
+    private suspend fun retomarResultado() {
+        if (_calculo.value != null || System.currentTimeMillis() - ajustes.resultadoEm > 3 * 3_600_000L) return
+        val alt = ajustes.alternativa; val cop = ajustes.copiadas
+        if (calcular() != null || ajustes.resultadoEm == 0L) return
+        escolherAlternativa(alt.coerceIn(0, _calculo.value?.resultado?.solucoes?.lastIndex ?: 0))
+        _copiadas.value = cop; ajustes.copiadas = cop
+        abrirResultado()
+    }
 
     init {
         viewModelScope.launch {
@@ -140,9 +164,11 @@ class Modelo(app: Application) : AndroidViewModel(app) {
             _abrindo.value = true; _erroAbrir.value = null
             try {
                 val aberta = withContext(Dispatchers.Default) { CidadeAberta(c, Cidade.carregar(File(pastaCidades, c.arquivo))) }
+                if (_aberta.value != null) invalidar()
                 _aberta.value = aberta
                 ajustes.cidadeAtiva = c.id
-                _calculo.value = null
+                _abrindo.value = false
+                retomarResultado()
             } catch (e: Exception) {
                 _erroAbrir.value = "Não foi possível abrir o mapa de ${c.nome}. Prepare a cidade de novo nas Configurações."
             } finally {
@@ -216,6 +242,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
                     nova.copy(id = id)
                 }
                 mostrar(null)
+                invalidar()
                 _aberta.value = null
                 abrir(salva)
             } catch (e: CancellationException) {
@@ -244,7 +271,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
             banco.cidades().apagar(c)
             File(pastaCidades, c.arquivo).delete()
             if (_aberta.value?.salva?.id == c.id) {
-                _aberta.value = null; _calculo.value = null
+                _aberta.value = null; invalidar()
                 ajustes.cidadeAtiva = 0
                 cidades.value?.firstOrNull { it.id != c.id }?.let { abrir(it) }
             }
@@ -261,7 +288,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
             val atual = banco.paradas().lista().firstOrNull { it.partida }
             if (atual != null) banco.paradas().atualizar(atual.copy(nome = nome, lat = lat, lon = lon, endereco = endereco))
             else banco.paradas().inserir(Parada(ordem = -1, nome = nome, lat = lat, lon = lon, endereco = endereco))
-            _calculo.value = null
+            invalidar()
         }
     }
 
@@ -269,20 +296,20 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ordem = maxOf(0, banco.paradas().maiorOrdem() + 1)
             banco.paradas().inserir(Parada(ordem = ordem, nome = nome, lat = lat, lon = lon, endereco = endereco, pessoas = pessoas))
-            _calculo.value = null
+            invalidar()
         }
     }
 
     fun atualizarParada(p: Parada) {
-        viewModelScope.launch { banco.paradas().atualizar(p); _calculo.value = null }
+        viewModelScope.launch { banco.paradas().atualizar(p); invalidar() }
     }
 
     fun removerParada(p: Parada) {
-        viewModelScope.launch { banco.paradas().apagar(p); _calculo.value = null }
+        viewModelScope.launch { banco.paradas().apagar(p); invalidar() }
     }
 
     fun restaurarParada(p: Parada) {
-        viewModelScope.launch { banco.paradas().inserir(p); _calculo.value = null }
+        viewModelScope.launch { banco.paradas().inserir(p); invalidar() }
     }
 
     /** O que sai numa limpeza, para o Desfazer: as paradas e as escolhas de carros que valiam para elas. */
@@ -329,7 +356,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     fun mudarConfig(c: Configuracao) {
         ajustes.lotacaoPadrao = c.lotacaoPadrao; ajustes.lotacao = c.lotacao; ajustes.carros = c.carrosManual; ajustes.modo = c.modo.chave
         _config.value = c
-        _calculo.value = null
+        invalidar()
     }
 
     /** Carros calculados: o menor número em que o grupo cabe, sem separar quem desce (ou sobe) junto e respeitando as travas. */
@@ -404,7 +431,8 @@ class Modelo(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 _calculo.value = Calculo(partida, lista, r, trajetos, cfg.modo)
-                _copiadas.value = emptySet()
+                _copiadas.value = emptySet(); ajustes.copiadas = emptySet()
+                escolherAlternativa(0)
                 null
             }
         } finally {
@@ -429,7 +457,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     /** Solta todas as travas da lista e devolve as paradas como estavam, para o Desfazer. */
     fun destravarTodas(): List<Parada> {
         val antes = paradas.filter { it.trava != 0 || it.ultima }
-        viewModelScope.launch { banco.paradas().atualizarVarias(antes.map { it.copy(trava = 0, ultima = false) }); _calculo.value = null }
+        viewModelScope.launch { banco.paradas().atualizarVarias(antes.map { it.copy(trava = 0, ultima = false) }); invalidar() }
         return antes
     }
 
@@ -437,13 +465,11 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val agora = banco.paradas().lista().associateBy { it.id }
             banco.paradas().atualizarVarias(antes.mapNotNull { a -> agora[a.id]?.copy(trava = a.trava, ultima = a.ultima) })
-            _calculo.value = null
+            invalidar()
         }
     }
 
-    fun descartarCalculo() { _calculo.value = null }
-
-    fun marcarCopiada(id: Long) { _copiadas.value = _copiadas.value + id }
+    fun marcarCopiada(id: Long) { _copiadas.value = _copiadas.value + id; ajustes.copiadas = _copiadas.value }
 
     // ---------------- Backup ----------------
 
@@ -493,7 +519,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         if (paradas.isNotEmpty()) banco.paradas().substituir(paradas)
         o.optJSONObject("ajustes")?.let { a -> ajustes.importar(a.keys().asSequence().associateWith { a.opt(it) }) }
         _config.value = lerConfig()
-        _calculo.value = null
+        invalidar()
         "Backup importado: $novos ${if (novos == 1) "lugar novo" else "lugares novos"} e ${paradas.count { !it.partida }} paradas."
     }
 }

@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -58,7 +59,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -138,9 +142,12 @@ fun TelaMapaFolha(
 ) {
     val c = OdTema.cores
     val escopo = rememberCoroutineScope()
+    var alturaRodape by remember { mutableIntStateOf(0) }
+    if (rodape == null) alturaRodape = 0
     Scaffold(
         bottomBar = barraInferior,
-        snackbarHost = { OdRegiaoToasts(toasts) },
+        // acima do rodapé: a mensagem não pode cobrir o botão que a pessoa vai tocar de novo
+        snackbarHost = { Box(Modifier.offset { IntOffset(0, -alturaRodape) }) { OdRegiaoToasts(toasts) } },
         containerColor = c.fundo, contentColor = c.texto,
         contentWindowInsets = WindowInsets(0),
     ) { padding ->
@@ -223,7 +230,7 @@ fun TelaMapaFolha(
                     content = conteudo,
                 )
                 if (rodape != null) Column(
-                    Modifier.fillMaxWidth().background(c.superficie)
+                    Modifier.fillMaxWidth().onSizeChanged { alturaRodape = it.height }.background(c.superficie)
                         .drawBehind { drawLine(c.borda, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
                         .padding(horizontal = OdEspacos.e4, vertical = OdEspacos.e3),
                     verticalArrangement = Arrangement.spacedBy(OdEspacos.e2),
@@ -322,9 +329,9 @@ fun ItemTrajeto(
 
 /** Título e subtítulo de um item de trajeto. */
 @Composable
-fun TextosParada(titulo: String, subtitulo: String?, destaque: Boolean = false, apagado: Boolean = false) {
+fun TextosParada(titulo: String, subtitulo: String?, destaque: Boolean = false, apagado: Boolean = false, linhasTitulo: Int = 1) {
     val c = OdTema.cores
-    Text(titulo, style = if (destaque) OdTema.tipografia.titleSm else OdTema.tipografia.bodyLg, color = if (apagado) c.texto2 else c.texto, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    Text(titulo, style = if (destaque) OdTema.tipografia.titleSm else OdTema.tipografia.bodyLg, color = if (apagado) c.texto2 else c.texto, maxLines = linhasTitulo, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     if (subtitulo != null) Text(subtitulo, style = OdTema.tipografia.bodySm, color = c.texto2, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
 

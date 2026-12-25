@@ -152,7 +152,9 @@ abstract class BaseTelas {
             it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.OnClick) { null }?.label == rotulo
         }
         esperar("ação \"$rotulo\"") { tela.onAllNodes(m).fetchSemanticsNodes(false).isNotEmpty() }
-        tela.onAllNodes(m).onFirst().performClick()
+        val n = tela.onAllNodes(m).onFirst()
+        try { n.performScrollTo() } catch (_: AssertionError) {} catch (_: IllegalStateException) {}
+        n.performClick()
         tela.waitForIdle()
     }
 

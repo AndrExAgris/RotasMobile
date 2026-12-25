@@ -43,7 +43,7 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
 
     var aba by rememberSaveable { mutableStateOf("inicio") }
     var objetivoChave by rememberSaveable { mutableStateOf<String?>(null) }
-    var verResultado by remember { mutableStateOf(false) }
+    val verResultado by modelo.vendoResultado.collectAsState()
     var novaCidade by rememberSaveable { mutableStateOf(false) }
     val todas by modelo.paradasTodas.collectAsState()
     val lugares by modelo.lugares.collectAsState()
@@ -59,7 +59,6 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
 
     // ao terminar a preparação, volta para o Início
     LaunchedEffect(aberta?.salva?.preparadaEm) { if (aberta != null) { novaCidade = false; aba = "inicio" } }
-    LaunchedEffect(calculo) { if (calculo == null) verResultado = false }
 
     val barra = @Composable {
         OdBarraInferior(
@@ -82,8 +81,8 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
         lista.isEmpty() || novaCidade -> TelaCidade(modelo, toasts, primeira = lista.isEmpty(), aoVoltar = { novaCidade = false })
         obj != null && ab != null -> FluxoLocal(obj, modelo, ab, toasts) { objetivoChave = null }
         verResultado && calc != null && ab != null -> {
-            BackHandler { verResultado = false }
-            TelaResultado(modelo, ab, calc, toasts) { verResultado = false }
+            BackHandler { modelo.fecharResultado() }
+            TelaResultado(modelo, ab, calc, toasts) { modelo.fecharResultado() }
         }
         else -> {
             BackHandler(enabled = aba != "inicio") { aba = "inicio" }
@@ -100,7 +99,7 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
                     ) { m -> modelo.mudarConfig(config.copy(modo = m)); escolhaModo = null }
                 } else if (ab != null) {
                     TelaInicio(
-                        modelo, ab, toasts, barra, aoEscolher = { objetivoChave = it.chave }, aoVerResultado = { verResultado = true },
+                        modelo, ab, toasts, barra, aoEscolher = { objetivoChave = it.chave }, aoVerResultado = { modelo.abrirResultado() },
                         aoNovoCalculo = { escolhaModo = "novo" }, aoDesfazerNovo = { escolhaModo = null }, aoTrocarModo = { escolhaModo = "trocar" },
                     )
                 } else OdTelaApp("Rotas", toasts = toasts, barraInferior = barra) { padding ->

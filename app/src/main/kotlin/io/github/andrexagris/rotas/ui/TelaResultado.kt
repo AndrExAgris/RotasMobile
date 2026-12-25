@@ -28,10 +28,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.andrexagris.opendesign.OdAjuda
 import io.github.andrexagris.opendesign.OdBotao
 import io.github.andrexagris.opendesign.OdEspacos
 import io.github.andrexagris.opendesign.OdGrupoConfig
@@ -75,16 +76,19 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
     val calculando by modelo.calculando.collectAsState()
     val copiadas by modelo.copiadas.collectAsState()
     val modo = calculo.modo
-    var alt by remember(calculo) { mutableIntStateOf(0) }
+    val escolhida by modelo.alternativa.collectAsState()
     val solucoes = calculo.resultado.solucoes
-    val sol = solucoes[alt.coerceIn(0, solucoes.lastIndex)]
+    val alt = escolhida.coerceIn(0, solucoes.lastIndex)
+    val sol = solucoes[alt]
+    /** Carro em destaque no mapa (os outros ficam apagados), ou null. */
+    var foco by remember(calculo, alt) { mutableStateOf<Int?>(null) }
     val camera = remember { CameraMapa() }
     val folha = rememberEstadoFolha()
     val dens = LocalDensity.current
     var folhaPx by remember { mutableFloatStateOf(0f) }
     val topoStatus = WindowInsets.statusBars.getTop(dens).toFloat()
     var selecionada by remember { mutableStateOf<Long?>(null) }
-    BackHandler(enabled = selecionada != null) { selecionada = null }
+    BackHandler(enabled = selecionada != null || foco != null) { if (selecionada != null) selecionada = null else foco = null }
 
     // travas atuais (podem ter mudado desde o cálculo)
     val atual = todas.orEmpty().associateBy { it.id }
@@ -99,33 +103,44 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
     fun selecionar(p: Parada) { selecionada = p.id; escopo.launch { folha.abrirAte(EstadoFolha.MEIO) } }
 
     val cores = sol.rotas.associate { it.carro to corCarro(it.carro) }
-    val linhas = sol.rotas.mapIndexed { i, r -> Linha(calculo.trajetos[alt][i], cores[r.carro]!!) }
+    val linhas = remember(calculo, alt, foco, cores) { sol.rotas.mapIndexed { i, r -> Linha(calculo.trajetos[alt][i], cores[r.carro]!!, apagada = foco != null && foco != r.carro) } }
     val pontos = ArrayList<Parada?>()
     val marcadores = buildList {
         for (r in sol.rotas) r.paradas.forEachIndexed { k, i ->
             val p = calculo.paradas[i]
             pontos.add(p)
-            add(Marcador(aberta.x(p.lon), aberta.y(p.lat), "${k + 1}", cores[r.carro]!!, destaque = p.id == selecionada, ultima = ultimaDe(p) && !modo.destino))
+            add(Marcador(aberta.x(p.lon), aberta.y(p.lat), "${k + 1}", cores[r.carro]!!, destaque = p.id == selecionada, apagado = foco != null && foco != r.carro, ultima = ultimaDe(p) && !modo.destino))
         }
         pontos.add(null)
         add(Marcador(aberta.x(calculo.partida.lon), aberta.y(calculo.partida.lat), modo.letraPonto, OdTema.cores.texto, partida = true))
     }
     fun enquadrar() {
-        val xs = marcadores.map { it.x } + linhas.flatMap { l -> l.pontos.filterIndexed { k, _ -> k % 2 == 0 } }
-        val ys = marcadores.map { it.y } + linhas.flatMap { l -> l.pontos.filterIndexed { k, _ -> k % 2 == 1 } }
+        val vistas = linhas.filter { !it.apagada }
+        val marcas = marcadores.filter { !it.apagado }
+        val xs = marcas.map { it.x } + vistas.flatMap { l -> l.pontos.filterIndexed { k, _ -> k % 2 == 0 } }
+        val ys = marcas.map { it.y } + vistas.flatMap { l -> l.pontos.filterIndexed { k, _ -> k % 2 == 1 } }
         camera.enquadrar(
             xs.min() - 100, ys.min() - 100, xs.max() + 100, ys.max() + 100,
             margem = with(dens) { 24.dp.toPx() }, cima = with(dens) { 72.dp.toPx() } + topoStatus, baixo = folhaPx,
         )
     }
-    LaunchedEffect(calculo, alt, folhaPx > 0f) { if (folhaPx > 0f) enquadrar() }
+    LaunchedEffect(calculo, alt, foco, folhaPx > 0f) { if (folhaPx > 0f) enquadrar() }
 
-    fun copiarParada(p: Parada) {
-        val (r, k) = posicao[p.id] ?: return
-        copiar(contexto, enderecoParaColar(aberta, p))
-        modelo.marcarCopiada(p.id)
-        toasts.mostrar(if (sol.rotas.size > 1) "Carro ${r.carro}: parada ${k + 1} copiada" else "Parada ${k + 1} copiada")
+    // a ordem de copiar: as paradas de cada carro e, no mesmo destino, o destino no fim (cada carro tem o seu)
+    class Passo(val chave: Long, val parada: Parada, val carro: Int, val rotulo: String)
+    val passos = sol.rotas.flatMap { r ->
+        r.paradas.mapIndexed { k, i -> Passo(calculo.paradas[i].id, calculo.paradas[i], r.carro, "parada ${k + 1}") } +
+            if (modo.destino) listOf(Passo(chaveDestino(r.carro), calculo.partida, r.carro, "destino")) else emptyList()
     }
+    val proximo = passos.firstOrNull { it.chave !in copiadas && (foco == null || it.carro == foco) }
+
+    var ultimoCopiado by rememberSaveable { mutableStateOf<String?>(null) }
+    fun copiarPasso(p: Passo) {
+        copiar(contexto, enderecoParaColar(aberta, p.parada))
+        modelo.marcarCopiada(p.chave)
+        ultimoCopiado = p.parada.titulo
+    }
+    fun copiarParada(p: Parada) { passos.firstOrNull { it.chave == p.id }?.let { copiarPasso(it) } }
 
     fun mudarTravas(p: Parada, trava: Int? = null, ultima: Boolean? = null) {
         escopo.launch { modelo.mudarTravas(p, trava, ultima)?.let { toasts.mostrar(it, OdTipoToast.Erro) } }
@@ -155,13 +170,26 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
             if (sel != null) {
                 val (r, k) = posicao[sel.id] ?: return@TelaMapaFolha
                 CabecalhoDetalhes("${k + 1}", cores[r.carro]!!, false, sel.titulo, sel.endereco.takeIf { sel.nome.isNotBlank() }) { selecionada = null }
-            } else CabecalhoResultado(calculo, sol, solucoes, alt) { alt = it }
+            } else CabecalhoResultado(calculo, sol, solucoes, alt) { modelo.escolherAlternativa(it) }
         },
         rodape = if (travasMudaram) ({
             OdBotao("Recalcular", {
                 escopo.launch { modelo.calcular()?.let { toasts.mostrar(it, OdTipoToast.Erro) } }
             }, Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = OdIcones.Refazer, carregando = calculando)
-        }) else null,
+        }) else if (sel != null) null else ({
+            // copia, cola no Uber, volta e copia a seguinte: sempre no mesmo botão, sem procurar na lista
+            if (proximo != null) {
+                val onde = if (sol.rotas.size > 1) "carro ${proximo.carro}, ${proximo.rotulo}" else proximo.rotulo
+                OdBotao("Copiar $onde", { copiarPasso(proximo) }, Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = OdIcones.Copiar)
+            }
+            OdAjuda(
+                when {
+                    proximo == null -> if (foco == null) "Todos os endereços foram copiados." else "Os endereços deste carro foram copiados."
+                    ultimoCopiado != null -> "Copiado: $ultimoCopiado"
+                    else -> "Copie, cole no Uber e volte para copiar o seguinte."
+                },
+            )
+        }),
     ) {
         if (sel != null) {
             val (r, k) = posicao[sel.id] ?: return@TelaMapaFolha
@@ -202,7 +230,12 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
             CartaoCarro(
                 r, cores[r.carro]!!, r.paradas.map { calculo.paradas[it] }, calculo, mostrarCarro = !modo.entrega,
                 travaDe = ::travaDe, ultimaDe = ::ultimaDe, aoTocar = { selecionar(it) },
-                copiadas = copiadas, aoCopiar = { copiarParada(it) },
+                copiadas = copiadas, proxima = proximo?.chave, aoCopiar = { copiarParada(it) },
+                aoCopiarPonto = {
+                    if (modo.destino) passos.firstOrNull { it.chave == chaveDestino(r.carro) }?.let { copiarPasso(it) }
+                    else { copiar(contexto, enderecoParaColar(aberta, calculo.partida)); toasts.mostrar("Partida copiada") }
+                },
+                emFoco = foco == r.carro, aoFocar = if (sol.rotas.size > 1) ({ foco = if (foco == r.carro) null else r.carro }) else null,
             )
         }
     }
@@ -241,7 +274,8 @@ private fun CabecalhoResultado(calculo: Calculo, sol: Solucao, solucoes: List<So
 private fun CartaoCarro(
     r: RotaCarro, cor: Color, paradas: List<Parada>, calculo: Calculo, mostrarCarro: Boolean,
     travaDe: (Parada) -> Int, ultimaDe: (Parada) -> Boolean, aoTocar: (Parada) -> Unit,
-    copiadas: Set<Long>, aoCopiar: (Parada) -> Unit,
+    copiadas: Set<Long>, proxima: Long?, aoCopiar: (Parada) -> Unit, aoCopiarPonto: () -> Unit,
+    emFoco: Boolean, aoFocar: (() -> Unit)?,
 ) {
     val c = OdTema.cores
     val modo = calculo.modo
@@ -249,13 +283,19 @@ private fun CartaoCarro(
         Modifier.fillMaxWidth().background(c.superficieAlta, RoundedCornerShape(OdRaios.painel)).padding(vertical = OdEspacos.e3),
         verticalArrangement = Arrangement.spacedBy(OdEspacos.e1),
     ) {
-        Row(Modifier.padding(horizontal = OdEspacos.e4), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (aoFocar != null) Modifier.odClicavel(aoFocar, rotulo = if (emFoco) "Mostrar todos os carros no mapa" else "Mostrar só este carro no mapa") else Modifier)
+                .padding(horizontal = OdEspacos.e4),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3),
+        ) {
             Box(Modifier.size(40.dp).background(cor, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
                 Icon(Icones.Carro, null, Modifier.size(22.dp), tint = io.github.andrexagris.opendesign.odTextoSobre(cor))
             }
             Column(Modifier.weight(1f)) {
                 Text(if (mostrarCarro) "Carro ${r.carro}" else "Entrega", style = OdTema.tipografia.titleMd, color = c.texto)
-                Text(
+                if (emFoco) Text("Só este carro no mapa", style = OdTema.tipografia.bodySm, color = c.primaria.texto)
+                else Text(
                     if (modo.comCarros) "${pessoas(paradas.sumOf { it.pessoas })} · ${paradas.size} ${if (paradas.size == 1) "parada" else "paradas"}"
                     else "${paradas.size} ${if (paradas.size == 1) "parada" else "paradas"}",
                     style = OdTema.tipografia.bodySm, color = c.texto2,
@@ -268,19 +308,19 @@ private fun CartaoCarro(
             val total = paradas.size + 1
             var k = 0
             if (!modo.destino) {
-                ItemTrajeto(true, false, linha, vao = 0.dp, marcador = { NumeroParada(modo.letraPonto, OdTema.cores.texto, tamanho = 28.dp, quadrado = true) }) {
+                ItemTrajeto(true, false, linha, vao = 0.dp, marcador = { NumeroParada(modo.letraPonto, OdTema.cores.texto, tamanho = 28.dp, quadrado = true) },
+                    fim = { BotaoCopiar(false, false, "Copiar o endereço da partida", aoCopiarPonto) },
+                ) {
                     TextosParada(calculo.partida.titulo, "Partida")
                 }
                 k++
             }
-            // a próxima a copiar, para seguir a ordem: copia, cola no Uber, volta e copia a seguinte
-            val proxima = paradas.firstOrNull { it.id !in copiadas }?.id
             paradas.forEachIndexed { i, p ->
                 val copiada = p.id in copiadas
                 val sub = buildList {
                     if (copiada) add("copiada")
+                    if (modo.comCarros && p.pessoas != 1) add(modo.pessoasNaParada(p.pessoas))
                     if (p.nome.isNotBlank()) add(p.endereco)
-                    if (modo.comCarros) add(modo.pessoasNaParada(p.pessoas))
                 }.joinToString(" · ").ifBlank { null }
                 ItemTrajeto(
                     k == 0, k == total - 1, linha, vao = 0.dp,
@@ -290,11 +330,13 @@ private fun CartaoCarro(
                         SelosTrava(p, modo, travaDe(p), ultimaDe(p))
                         BotaoCopiar(copiada, p.id == proxima, "Copiar o endereço da parada ${i + 1}") { aoCopiar(p) }
                     },
-                ) { TextosParada(p.titulo, sub, apagado = copiada) }
+                ) { TextosParada(p.titulo, sub, apagado = copiada, linhasTitulo = if (p.nome.isBlank()) 2 else 1) }
                 k++
             }
             if (modo.destino) {
-                ItemTrajeto(false, true, linha, vao = 0.dp, marcador = { NumeroParada(modo.letraPonto, OdTema.cores.texto, tamanho = 28.dp, quadrado = true) }) {
+                ItemTrajeto(false, true, linha, vao = 0.dp, marcador = { NumeroParada(modo.letraPonto, OdTema.cores.texto, tamanho = 28.dp, quadrado = true) },
+                    fim = { chaveDestino(r.carro).let { BotaoCopiar(it in copiadas, it == proxima, "Copiar o endereço do destino", aoCopiarPonto) } },
+                ) {
                     TextosParada(calculo.partida.titulo, "Destino")
                 }
             }
@@ -321,6 +363,9 @@ private fun BotaoCopiar(copiada: Boolean, proxima: Boolean, descricao: String, a
         )
     }
 }
+
+/** Chave do destino de um carro entre as copiadas: negativa, para não se confundir com o id de uma parada. */
+private fun chaveDestino(carro: Int) = -carro.toLong()
 
 /** Endereço no formato para colar no Uber: "Rua X, 123 - Bairro, Cidade". */
 fun enderecoParaColar(aberta: CidadeAberta, p: Parada): String = "${p.endereco}, ${aberta.salva.nome}"
