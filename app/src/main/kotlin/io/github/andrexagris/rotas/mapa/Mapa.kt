@@ -55,9 +55,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -201,6 +203,31 @@ class DesenhoMapa(val cidade: Cidade) {
 
     internal val quadros = QuadrosMapa(this)
 
+    /** Onde fica a maior parte das ruas (sem os extremos rurais): o que mostrar quando não há nada marcado. */
+    val urbana: RectF
+
+    /** Centro de cada bairro (média das ruas dele) e o total de metros, para escrever os maiores primeiro. */
+    internal class Bairro(val nome: String, val x: Float, val y: Float, val metros: Float)
+    internal val bairros: List<Bairro>
+
+    init {
+        val c = cidade
+        val locais = (0 until c.totalSegmentos).filter { c.segClasse[it] <= ClasseVia.LOCAL }.ifEmpty { (0 until c.totalSegmentos).toList() }
+        val xs = FloatArray(locais.size) { c.noX[c.segA[locais[it]]] }.also { it.sort() }
+        val ys = FloatArray(locais.size) { c.noY[c.segA[locais[it]]] }.also { it.sort() }
+        urbana = if (locais.isEmpty()) RectF(minX, minY, maxX, maxY)
+        else RectF(xs[(xs.size * 0.08f).toInt()], ys[(ys.size * 0.08f).toInt()], xs[(xs.size * 0.96f).toInt()], ys[(ys.size * 0.96f).toInt()])
+        val sx = DoubleArray(c.bairros.size); val sy = DoubleArray(c.bairros.size); val m = DoubleArray(c.bairros.size)
+        for (s in 0 until c.totalSegmentos) {
+            val b = c.segBairro[s]
+            if (b < 0) continue
+            val k = (c.geoInicio[s] + c.geoInicio[s + 1]) / 2
+            sx[b] += c.geoX[k] * c.segComp[s].toDouble(); sy[b] += c.geoY[k] * c.segComp[s].toDouble(); m[b] += c.segComp[s].toDouble()
+        }
+        bairros = c.bairros.indices.filter { m[it] > 0 }.map { Bairro(c.bairros[it], (sx[it] / m[it]).toFloat(), (sy[it] / m[it]).toFloat(), m[it].toFloat()) }
+            .sortedByDescending { it.metros }
+    }
+
     private fun blocoDe(x: Float, y: Float): Int {
         val bx = ((x - minX) / bloco).toInt().coerceIn(0, colunas - 1)
         val by = ((y - minY) / bloco).toInt().coerceIn(0, linhas - 1)
@@ -262,7 +289,11 @@ data class Marcador(
 )
 
 /** Linha desenhada sobre o mapa (trajeto de um carro): pontos x, y alternados, em metros. */
-data class Linha(val pontos: FloatArray, val cor: Color)
+class Linha(val pontos: FloatArray, val cor: Color, val apagada: Boolean = false) {
+    internal val caminho by lazy(LazyThreadSafetyMode.NONE) {
+        Path().apply { moveTo(pontos[0], pontos[1]); for (k in 2 until pontos.size step 2) lineTo(pontos[k], pontos[k + 1]) }
+    }
+}
 
 /** Ponto que o dedo pode arrastar (pino em edição ou canto do retângulo). */
 data class Arrastavel(val x: Float, val y: Float, val pino: Boolean)
@@ -286,6 +317,8 @@ fun Mapa(
     aoSoltar: () -> Unit = {},
     aoTocar: ((x: Float, y: Float) -> Unit)? = null,
     aoTocarMarcador: ((indice: Int) -> Unit)? = null,
+    /** Tocar e segurar num ponto do mapa. */
+    aoSegurar: ((x: Float, y: Float) -> Unit)? = null,
     /** Distância, em pixels, do crédito do OpenStreetMap até o pé do mapa (para ficar acima de uma folha inferior). */
     creditoBaixo: () -> Int = { 0 },
     descricao: String = "Mapa",
@@ -298,6 +331,8 @@ fun Mapa(
     val aoSol by rememberUpdatedState(aoSoltar)
     val aoToq by rememberUpdatedState(aoTocar)
     val aoToqM by rememberUpdatedState(aoTocarMarcador)
+    val aoSeg by rememberUpdatedState(aoSegurar)
+    val tato = LocalHapticFeedback.current
     val marc by rememberUpdatedState(marcadores)
 
     val tinta = remember(c, dens) {
@@ -366,9 +401,22 @@ fun Mapa(
                         var total = Offset.Zero
                         var multi = false
                         val veloz = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                        var segurou = false
+                        var agora = down.uptimeMillis
+                        val prazo = agora + viewConfiguration.longPressTimeoutMillis
                         while (true) {
-                            val ev = awaitPointerEvent()
+                            val ev = if (aoSeg != null && !moveu && !multi && !segurou) {
+                                // o dedo treme e manda eventos o tempo todo: o prazo conta desde que ele encostou
+                                (if (agora >= prazo) null else withTimeoutOrNull(prazo - agora) { awaitPointerEvent() })
+                                    .also { if (it == null) segurou = true else agora = it.changes.first().uptimeMillis }
+                            } else awaitPointerEvent()
+                            if (ev == null) {
+                                tato.performHapticFeedback(HapticFeedbackType.LongPress)
+                                aoSeg?.invoke(camera.mundoX(down.position.x), camera.mundoY(down.position.y))
+                                continue
+                            }
                             if (ev.changes.none { it.pressed }) break
+                            if (segurou) { ev.changes.forEach { it.consume() }; continue }
                             if (ev.changes.count { it.pressed } > 1) multi = true
                             else ev.changes.first { it.pressed }.let { veloz.addPosition(it.uptimeMillis, it.position) }
                             val zoom = ev.calculateZoom(); val pan = ev.calculatePan(); val centro = ev.calculateCentroid(useCurrent = true)
@@ -383,7 +431,7 @@ fun Mapa(
                             val v = veloz.calculateVelocity()
                             if (hypot(v.x, v.y) > 250 * dens) andando[0] = escopo.launch { camera.deslizar(v.x, v.y) }
                         }
-                        if (!moveu && !multi) {
+                        if (!moveu && !multi && !segurou) {
                             // o toque vale na hora; um segundo toque no mesmo lugar também aproxima
                             if (down.uptimeMillis - toqueAntes < viewConfiguration.doubleTapTimeoutMillis && (down.position - lugarAntes).getDistance() < 40 * dens) {
                                 toqueAntes = 0
@@ -434,6 +482,9 @@ internal class Tinta(val fundo: Int, val vias: IntArray, val texto: Int, val con
     val linha = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     val cheio = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     val numero = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12.5f * densidade; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+    val bairro = Paint(rotulo).apply { textSize = 12.5f * densidade; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+    val haloBairro = Paint(halo).apply { textSize = 12.5f * densidade; textAlign = Paint.Align.CENTER; isFakeBoldText = true; strokeWidth = 4f * densidade }
+    val seta = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 1.7f * densidade }
     val caminho = Path()
     val destino = RectF()
     val filtro = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -470,6 +521,7 @@ internal fun desenharRuas(nc: android.graphics.Canvas, v: Vista, desenho: Desenh
         }
     }
     nc.restore()
+    if (e in 0.03f..0.35f) desenharBairros(nc, v, desenho, t)
     if (e > 0.35f) desenharRotulos(nc, v, desenho, t, vx0, vx1, vy0, vy1)
 }
 
@@ -505,17 +557,19 @@ private fun desenharSobre(
         nc.drawRect(retangulo, t.linha)
     }
 
-    // trajetos: contorno escuro e a cor do carro por cima
-    for (l in linhas) {
-        if (l.pontos.size < 4) continue
-        t.caminho.reset(); t.caminho.moveTo(l.pontos[0], l.pontos[1])
-        for (k in 2 until l.pontos.size step 2) t.caminho.lineTo(l.pontos[k], l.pontos[k + 1])
-        t.linha.color = t.fundo; t.linha.strokeWidth = 9.5f * d / e
-        nc.drawPath(t.caminho, t.linha)
-        t.linha.color = l.cor.toArgb(); t.linha.strokeWidth = 6f * d / e
-        nc.drawPath(t.caminho, t.linha)
+    // trajetos: contorno na cor do fundo e a cor do carro por cima. Os de baixo são mais largos: onde dois carros
+    // passam pela mesma rua, as duas cores aparecem
+    val ordem = linhas.filter { it.pontos.size >= 4 }.sortedBy { !it.apagada }
+    ordem.forEachIndexed { i, l ->
+        val extra = if (l.apagada) 0f else 3.5f * min(ordem.lastIndex - i, 3)
+        t.linha.color = t.fundo; t.linha.strokeWidth = (9.5f + extra) * d / e
+        nc.drawPath(l.caminho, t.linha)
+        t.linha.color = l.cor.toArgb().let { if (l.apagada) (it and 0x00FFFFFF) or 0x50000000 else it }; t.linha.strokeWidth = (6f + extra) * d / e
+        nc.drawPath(l.caminho, t.linha)
     }
     nc.restore()
+
+    for (l in ordem) if (!l.apagada) desenharSetas(nc, cam, l, t)
 
     // marcadores
     // os apagados primeiro, o destacado por último (fica por cima)
@@ -572,6 +626,47 @@ private fun desenharSobre(
 }
 
 private fun m2(m: Marcador) = m.apagado
+
+/** Setas do sentido ao longo do trajeto, a cada 60 dp. */
+private fun desenharSetas(nc: android.graphics.Canvas, cam: CameraMapa, l: Linha, t: Tinta) {
+    val d = t.densidade
+    val passo = 60 * d
+    var falta = passo / 2
+    val p = l.pontos
+    t.seta.color = if (androidx.core.graphics.ColorUtils.calculateLuminance(l.cor.toArgb()) > 0.4) 0xFF111111.toInt() else 0xFFFFFFFF.toInt()
+    var ax = cam.telaX(p[0]); var ay = cam.telaY(p[1])
+    for (k in 2 until p.size step 2) {
+        val bx = cam.telaX(p[k]); val by = cam.telaY(p[k + 1])
+        val comp = hypot(bx - ax, by - ay)
+        while (comp > 0 && falta <= comp) {
+            val x = ax + (bx - ax) * falta / comp; val y = ay + (by - ay) * falta / comp
+            if (x > 0 && y > 0 && x < cam.largura && y < cam.altura) {
+                val ux = (bx - ax) / comp * 2.2f * d; val uy = (by - ay) / comp * 2.2f * d
+                nc.drawLine(x - ux - uy, y - uy + ux, x + ux / 2, y + uy / 2, t.seta)
+                nc.drawLine(x - ux + uy, y - uy - ux, x + ux / 2, y + uy / 2, t.seta)
+            }
+            falta += passo
+        }
+        falta -= comp
+        ax = bx; ay = by
+    }
+}
+
+/** Nomes dos bairros, com o mapa afastado (perto, entram os nomes das ruas). Os maiores primeiro, sem amontoar. */
+private fun desenharBairros(nc: android.graphics.Canvas, v: Vista, desenho: DesenhoMapa, t: Tinta) {
+    val d = t.densidade
+    val postos = ArrayList<RectF>()
+    for (b in desenho.bairros) {
+        val x = v.telaX(b.x); val y = v.telaY(b.y)
+        if (x < 0 || y < 0 || x > v.largura || y > v.altura) continue
+        val meia = t.bairro.measureText(b.nome) / 2
+        val caixa = RectF(x - meia - 8 * d, y - 13 * d, x + meia + 8 * d, y + 9 * d)
+        if (postos.any { RectF.intersects(it, caixa) }) continue
+        postos.add(caixa)
+        nc.drawText(b.nome, x, y + 4 * d, t.haloBairro)
+        nc.drawText(b.nome, x, y + 4 * d, t.bairro)
+    }
+}
 
 private fun desenharRotulos(nc: android.graphics.Canvas, cam: Vista, desenho: DesenhoMapa, t: Tinta, vx0: Float, vx1: Float, vy0: Float, vy1: Float) {
     val c = desenho.cidade

@@ -121,8 +121,8 @@ fun TelaInicio(
     fun enquadrar() {
         val cima = with(dens) { 72.dp.toPx() } + topoStatus
         if (marcadores.isEmpty()) {
-            val d = aberta.desenho
-            camera.enquadrar(d.minX, d.minY, d.maxX, d.maxY, margem = 8f, cima = cima, baixo = folhaPx)
+            val u = aberta.desenho.urbana
+            camera.enquadrar(u.left, u.top, u.right, u.bottom, margem = 8f, cima = cima, baixo = folhaPx)
         } else {
             camera.enquadrar(
                 marcadores.minOf { it.x } - 150, marcadores.minOf { it.y } - 150, marcadores.maxOf { it.x } + 150, marcadores.maxOf { it.y } + 150,
@@ -142,6 +142,7 @@ fun TelaInicio(
                 camera, aberta.desenho, Modifier.fillMaxSize(), marcadores = marcadores,
                 aoTocarMarcador = { i -> selecionar(pontos[i]) },
                 aoTocar = { _, _ -> selecionada = null },
+                aoSegurar = { x, y -> aberta.cidade.ponto(x, y).let { aoEscolher(Objetivo.ParadaEm(it.lat, it.lon)) } },
                 creditoBaixo = alturaFolha,
                 descricao = "Mapa de ${aberta.salva.nome} com ${paradas.size} paradas",
             )
@@ -250,7 +251,7 @@ fun TelaInicio(
                         aoClicar = { aoEscolher(Objetivo.NovaParada) },
                     ) {
                         Text("Adicionar parada", style = OdTema.tipografia.titleSm, color = c.primaria.texto)
-                        if (paradas.isEmpty()) Text("Endereço, toque no mapa ou lugar salvo", style = OdTema.tipografia.bodySm, color = c.texto2)
+                        if (paradas.isEmpty()) Text("Endereço, lugar salvo ou tocar e segurar no mapa", style = OdTema.tipografia.bodySm, color = c.texto2)
                     }
                 }
             }

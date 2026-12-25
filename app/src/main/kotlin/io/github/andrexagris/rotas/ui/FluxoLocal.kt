@@ -393,7 +393,7 @@ private fun PassoMapa(
             local != null -> camera.enquadrar(local.x - 250, local.y - 250, local.x + 250, local.y + 250)
             // já há pontos na lista: o próximo costuma ser por perto
             xs.isNotEmpty() -> camera.enquadrar(xs.min() - 1500, ys.min() - 1500, xs.max() + 1500, ys.max() + 1500, margem = 16f)
-            else -> aberta.desenho.let { d -> camera.enquadrar(d.minX, d.minY, d.maxX, d.maxY, margem = 16f) }
+            else -> aberta.desenho.urbana.let { u -> camera.enquadrar(u.left, u.top, u.right, u.bottom, margem = 16f) }
         }
     }
     val marcadores = contexto.map {

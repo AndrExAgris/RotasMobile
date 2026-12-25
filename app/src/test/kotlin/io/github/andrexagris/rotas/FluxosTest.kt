@@ -1,5 +1,8 @@
 package io.github.andrexagris.rotas
 
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,5 +68,15 @@ class FluxosTest : BaseTelas() {
         gravar(listOf(parada(-1, "UDESC", 0.0, 900.0)))
         abrir(); esperarTexto("UDESC")
         assertTrue(existe("Adicionar parada")); assertTrue(!existe("Calcular"))
+    }
+
+    @Test fun segurarNoMapaMarcaUmaParada() {
+        prepararCidade(); ajustes.modo = "partida"
+        gravar(listOf(parada(-1, "UDESC", 0.0, 900.0)))
+        abrir(); esperarTexto("UDESC")
+        tela.onNode(hasContentDescription("Mapa de Joinville", substring = true)).performTouchInput { longClick(percentOffset(0.6f, 0.2f)) }
+        esperarTexto("Nova parada"); esperarTexto("rraste o pino")
+        tocar("Adicionar parada")
+        esperar("gravada") { paradas().size == 2 }
     }
 }
