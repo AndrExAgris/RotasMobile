@@ -108,7 +108,7 @@ fun TelaInicio(
 
     fun selecionar(p: Parada) {
         selecionada = p.id
-        escopo.launch { folha.abrirAte(EstadoFolha.MEIO) }
+        escopo.launch { folha.abrirAte() }
     }
 
     val pontos = listOfNotNull(partida) + paradas
@@ -133,7 +133,7 @@ fun TelaInicio(
         }
     }
     // enquadra ao abrir e quando muda o número de pontos
-    LaunchedEffect(aberta, marcadores.size, todas != null, folhaPx > 0f) { if (todas != null && folhaPx > 0f) enquadrar() }
+    LaunchedEffect(aberta, marcadores.size, todas != null, folhaPx.toInt()) { if (todas != null && folhaPx > 0f) enquadrar() }
 
     val lista = rememberLazyListState()
     val aviso = remember(paradas, config) { modelo.avisoDosCarros(paradas, config) }

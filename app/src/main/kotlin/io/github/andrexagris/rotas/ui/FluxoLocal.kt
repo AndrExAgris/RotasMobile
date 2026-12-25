@@ -14,6 +14,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -399,7 +403,10 @@ private fun PassoMapa(
     val marcadores = contexto.map {
         Marcador(aberta.x(it.lon), aberta.y(it.lat), if (it.partida) modo.letraPonto else "${contexto.filter { p -> !p.partida }.indexOf(it) + 1}", if (it.partida) corPonto() else corParadaLivre(), partida = it.partida, apagado = true)
     }
-    Column(Modifier.fillMaxSize().imePadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+    // o mapa nunca fica com menos de 40% da altura: o que não couber embaixo rola, com o botão sempre à vista
+    val maximo = maxHeight * 0.6f
+    Column(Modifier.fillMaxSize()) {
         Mapa(
             camera, aberta.desenho, Modifier.weight(1f).fillMaxWidth(), marcadores = marcadores,
             arrastaveis = listOfNotNull(local?.let { Arrastavel(it.x, it.y, pino = true) }),
@@ -409,7 +416,7 @@ private fun PassoMapa(
             descricao = "Mapa para marcar $oQue",
         )
         Column(
-            Modifier.fillMaxWidth().background(c.superficie).navigationBarsPadding().padding(OdEspacos.e4),
+            Modifier.fillMaxWidth().heightIn(max = maximo).background(c.superficie).navigationBarsPadding().padding(OdEspacos.e4),
             verticalArrangement = Arrangement.spacedBy(OdEspacos.e2),
         ) {
             if (local == null) {
@@ -417,6 +424,7 @@ private fun PassoMapa(
                 OdAjuda("Use dois dedos para aproximar.")
                 return@Column
             }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(OdEspacos.e2), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icones.Pino, null, Modifier.size(20.dp), tint = c.primaria.texto)
                 Text(if (arrastando) "Solte para marcar aqui" else local.endereco, style = OdTema.tipografia.bodyLg)
@@ -431,6 +439,7 @@ private fun PassoMapa(
                 if (objetivo != Objetivo.NovoLugar && nome.isNotBlank()) OdLinhaInterruptor("Salvar nos lugares", salvar, { salvar = it }, descricao = "Para usar de novo com um toque", icone = OdIcones.Estrela)
                 if (novaParada && modo.comCarros) OdLinhaContador(modo.pessoasAqui, pessoas, { pessoas = it }, min = 1, max = 20, passoSegurar = 1)
             }
+            }
             val acao = when {
                 ajuste -> "Salvar posição"
                 objetivo == Objetivo.Partida -> modo.usarComoPonto
@@ -442,5 +451,6 @@ private fun PassoMapa(
                 else aoConcluir(local, nome.trim(), pessoas, salvar && nome.isNotBlank())
             }, Modifier.fillMaxWidth(), OdTipoBotao.Primario)
         }
+    }
     }
 }

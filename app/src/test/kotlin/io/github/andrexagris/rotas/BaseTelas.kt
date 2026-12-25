@@ -72,7 +72,12 @@ abstract class BaseTelas {
         fecharInstancia()
         runBlocking { banco.lugares().lista() } // abre o banco antes da tela
     }
-    @After fun fecharBanco() = fecharInstancia()
+    @After fun fecharBanco() {
+        // para o que o app ainda estava fazendo antes de fechar o banco
+        tela.runOnIdle { tela.activity.viewModelStore.clear() }
+        Thread.sleep(60); tela.waitForIdle()
+        fecharInstancia()
+    }
 
     /** Grava a cidade como já preparada e em uso. */
     fun prepararCidade() {

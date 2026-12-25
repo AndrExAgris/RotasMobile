@@ -100,7 +100,7 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
     val posicao = HashMap<Long, Pair<RotaCarro, Int>>()
     for (r in sol.rotas) r.paradas.forEachIndexed { k, i -> posicao[calculo.paradas[i].id] = r to k }
     val sel = calculo.paradas.firstOrNull { it.id == selecionada }
-    fun selecionar(p: Parada) { selecionada = p.id; escopo.launch { folha.abrirAte(EstadoFolha.MEIO) } }
+    fun selecionar(p: Parada) { selecionada = p.id; escopo.launch { folha.abrirAte() } }
 
     val cores = sol.rotas.associate { it.carro to corCarro(it.carro) }
     val linhas = remember(calculo, alt, foco, cores) { sol.rotas.mapIndexed { i, r -> Linha(calculo.trajetos[alt][i], cores[r.carro]!!, apagada = foco != null && foco != r.carro) } }
@@ -124,7 +124,7 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
             margem = with(dens) { 24.dp.toPx() }, cima = with(dens) { 72.dp.toPx() } + topoStatus, baixo = folhaPx,
         )
     }
-    LaunchedEffect(calculo, alt, foco, folhaPx > 0f) { if (folhaPx > 0f) enquadrar() }
+    LaunchedEffect(calculo, alt, foco, folhaPx.toInt()) { if (folhaPx > 0f) enquadrar() }
 
     // a ordem de copiar: as paradas de cada carro e, no mesmo destino, o destino no fim (cada carro tem o seu)
     class Passo(val chave: Long, val parada: Parada, val carro: Int, val rotulo: String)
@@ -355,7 +355,7 @@ private fun CartaoCarro(
 private fun BotaoCopiar(copiada: Boolean, proxima: Boolean, descricao: String, aoClicar: () -> Unit) {
     val c = OdTema.cores
     Box(
-        Modifier.size(44.dp).clip(CircleShape)
+        Modifier.size(48.dp).clip(CircleShape)
             .background(if (proxima) c.primaria.cor else androidx.compose.ui.graphics.Color.Transparent)
             .odClicavel(aoClicar, linha = false).semantics { contentDescription = if (copiada) "$descricao (já copiada)" else descricao },
         contentAlignment = Alignment.Center,

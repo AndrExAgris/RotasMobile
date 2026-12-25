@@ -60,6 +60,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
@@ -90,7 +92,20 @@ class EstadoFolha(inicial: Float = MEIO) {
     var fracao by mutableFloatStateOf(inicial)
         internal set
 
-    val paradas = floatArrayOf(RECOLHIDA, MEIO, ABERTA)
+    /** Alturas de verdade nesta tela: num celular pequeno, ou com letra grande, a folha precisa de uma parte maior. */
+    var recolhida by mutableFloatStateOf(RECOLHIDA)
+        private set
+    var meio by mutableFloatStateOf(MEIO)
+        private set
+    val paradas get() = floatArrayOf(recolhida, meio, ABERTA)
+
+    /** Recolhida mostra o [fixo] (cabeçalho e rodapé) inteiro; no meio, sobra pelo menos [lista] para a lista. */
+    internal fun medir(fixo: Float, lista: Float) {
+        val eraMeio = abs(fracao - meio) < 0.005f; val eraRecolhida = abs(fracao - recolhida) < 0.005f
+        recolhida = maxOf(RECOLHIDA, fixo).coerceAtMost(0.6f)
+        meio = maxOf(meio, recolhida + lista).coerceAtMost(0.72f) // só cresce: tocar numa parada não mexe no mapa
+        if (eraMeio) fracao = meio else if (eraRecolhida) fracao = recolhida
+    }
 
     internal suspend fun irPara(alvo: Float) {
         animate(fracao, alvo, animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)) { v, _ -> fracao = v }
@@ -100,13 +115,13 @@ class EstadoFolha(inicial: Float = MEIO) {
     internal fun alvo(velocidadeFracao: Float): Float {
         if (abs(velocidadeFracao) > 0.6f) {
             return if (velocidadeFracao > 0) paradas.firstOrNull { it > fracao + 0.01f } ?: ABERTA
-            else paradas.lastOrNull { it < fracao - 0.01f } ?: RECOLHIDA
+            else paradas.lastOrNull { it < fracao - 0.01f } ?: recolhida
         }
         return paradas.minBy { abs(it - fracao) }
     }
 
     /** Abre pelo menos até [minimo] (por exemplo, ao mostrar os detalhes de uma parada). */
-    suspend fun abrirAte(minimo: Float = MEIO) { if (fracao < minimo - 0.01f) irPara(minimo) }
+    suspend fun abrirAte(minimo: Float = meio) { if (fracao < minimo - 0.01f) irPara(minimo) }
 
     companion object {
         const val RECOLHIDA = 0.26f
@@ -155,8 +170,14 @@ fun TelaMapaFolha(
             val alturaTotal = constraints.maxHeight.toFloat().coerceAtLeast(1f)
             val alturaFolha = remember(estado, alturaTotal) { { (alturaTotal * estado.fracao).roundToInt() } }
 
+            var alturaTopo by remember { mutableIntStateOf(0) }
+            val sobraLista = with(LocalDensity.current) { 100.dp.toPx() }
+            LaunchedEffect(alturaTopo, alturaRodape, alturaTotal) {
+                if (alturaTopo > 0) estado.medir((alturaTopo + alturaRodape) / alturaTotal, sobraLista / alturaTotal)
+            }
+
             fun mover(dyPx: Float) {
-                estado.fracao = (estado.fracao - dyPx / alturaTotal).coerceIn(EstadoFolha.RECOLHIDA, EstadoFolha.ABERTA)
+                estado.fracao = (estado.fracao - dyPx / alturaTotal).coerceIn(estado.recolhida, EstadoFolha.ABERTA)
             }
             val arrastar = rememberDraggableState { mover(it) }
             val conexao = remember(estado, alturaTotal) {
@@ -190,7 +211,7 @@ fun TelaMapaFolha(
                 }
             }
 
-            Box(Modifier.fillMaxSize()) { mapa(alturaTotal * EstadoFolha.MEIO, alturaFolha) }
+            Box(Modifier.fillMaxSize()) { mapa(alturaTotal * estado.meio, alturaFolha) }
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) { sobreMapa() }
 
             Column(
@@ -205,7 +226,7 @@ fun TelaMapaFolha(
             ) {
                 // alça e cabeçalho: arrastar muda a altura; tocar na alça alterna entre meio e aberta
                 Column(
-                    Modifier.fillMaxWidth().draggable(
+                    Modifier.fillMaxWidth().onSizeChanged { alturaTopo = it.height }.draggable(
                         arrastar, Orientation.Vertical,
                         onDragStopped = { v -> escopo.launch { estado.irPara(estado.alvo(-v / alturaTotal)) } },
                     ),
@@ -213,7 +234,7 @@ fun TelaMapaFolha(
                     Box(
                         Modifier.fillMaxWidth().height(22.dp)
                             .odClicavel({
-                                escopo.launch { estado.irPara(if (estado.fracao < EstadoFolha.ABERTA - 0.05f) EstadoFolha.ABERTA else EstadoFolha.MEIO) }
+                                escopo.launch { estado.irPara(if (estado.fracao < EstadoFolha.ABERTA - 0.05f) EstadoFolha.ABERTA else estado.meio) }
                             }, rotulo = "Abrir ou recolher a lista", linha = false)
                             .semantics { contentDescription = "Lista" },
                         contentAlignment = Alignment.Center,
