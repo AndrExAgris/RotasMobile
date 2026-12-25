@@ -78,6 +78,7 @@ interface LugarDao {
     @Query("SELECT * FROM lugar ORDER BY nome COLLATE NOCASE") fun todos(): Flow<List<Lugar>>
     @Query("SELECT * FROM lugar") suspend fun lista(): List<Lugar>
     @Insert suspend fun inserir(l: Lugar): Long
+    @Insert suspend fun inserirVarios(l: List<Lugar>)
     @Update suspend fun atualizar(l: Lugar)
     @Delete suspend fun apagar(l: Lugar)
     @Query("DELETE FROM lugar") suspend fun apagarTodos()

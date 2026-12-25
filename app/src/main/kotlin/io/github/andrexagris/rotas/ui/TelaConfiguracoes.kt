@@ -40,6 +40,7 @@ import io.github.andrexagris.opendesign.OdTema
 import io.github.andrexagris.opendesign.OdTipoToast
 import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.opendesign.odClicavel
+import io.github.andrexagris.rotas.Backup
 import io.github.andrexagris.rotas.BuildConfig
 import io.github.andrexagris.rotas.Modelo
 import io.github.andrexagris.rotas.dados.CidadeSalva
@@ -65,6 +66,8 @@ fun TelaConfiguracoes(
     var folha by remember { mutableStateOf<CidadeSalva?>(null) }
     var apagar by remember { mutableStateOf<CidadeSalva?>(null) }
 
+    var backup by remember { mutableStateOf<Backup?>(null) }
+
     val exportar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) escopo.launch {
             try { modelo.exportar(uri); toasts.mostrar("Backup salvo.") } catch (e: Exception) { toasts.mostrar(e.message ?: "Não foi possível salvar o backup.", OdTipoToast.Erro) }
@@ -72,7 +75,12 @@ fun TelaConfiguracoes(
     }
     val importar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) escopo.launch {
-            try { toasts.mostrar(modelo.importar(uri)) } catch (e: Exception) { toasts.mostrar(e.message ?: "Não foi possível ler o backup.", OdTipoToast.Erro) }
+            try {
+                val b = modelo.lerBackup(uri)
+                // trocar a lista atual só com a pessoa sabendo
+                if (b.paradas.isNotEmpty() && modelo.paradasTodas.value.orEmpty().isNotEmpty()) backup = b
+                else toasts.mostrar(modelo.importar(b, comParadas = true))
+            } catch (e: Exception) { toasts.mostrar(e.message ?: "Não foi possível ler o backup.", OdTipoToast.Erro) }
         }
     }
 
@@ -100,10 +108,10 @@ fun TelaConfiguracoes(
                         OdLinhaAcao("Preparar outra cidade", aoNovaCidade, OdIcones.Somar)
                     }
                     OdGrupoConfig("Carros") {
-                        Box(Modifier.padding(horizontal = OdEspacos.e4)) {
+                        Box(Modifier.padding(horizontal = OdEspacos.e4, vertical = OdEspacos.e2)) {
                             OdLinhaContador(
                                 "Lotação padrão", cfg.lotacaoPadrao, { modelo.mudarConfig(cfg.copy(lotacaoPadrao = it, lotacao = 0)) },
-                                descricao = "Em cada lista nova", min = 1, max = 20, passoSegurar = 1,
+                                descricao = "Em cada lista nova", icone = Icones.Pessoas, min = 1, max = 20, passoSegurar = 1,
                             )
                         }
                     }
@@ -111,7 +119,7 @@ fun TelaConfiguracoes(
                         OdLinhaAcao("Exportar backup", {
                             exportar.launch("rotas-backup-${SimpleDateFormat("yyyy-MM-dd", LOCALE_BR).format(Date())}.json")
                         }, Icones.Enviar, descricao = "Lugares salvos, lista de paradas e ajustes")
-                        OdLinhaAcao("Importar backup", { importar.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, Icones.Baixar)
+                        OdLinhaAcao("Importar backup", { importar.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, Icones.Baixar, descricao = "Junta os lugares salvos aos que já existem")
                     }
                     OdGrupoConfig(null) { OdLinhaValor("Sobre o Rotas", BuildConfig.VERSION_NAME, { subtela = "sobre" }, icone = OdIcones.Info) }
                 }
@@ -125,6 +133,19 @@ fun TelaConfiguracoes(
             if (!emUso) OdItemFolha("Usar esta cidade", Icones.Mapa) { folha = null; modelo.abrir(c) }
             OdItemFolha("Atualizar (baixar de novo)", OdIcones.Refazer) { folha = null; modelo.preparar(modelo.pedidoAtualizar(c)) }
             OdItemFolha("Apagar", OdIcones.Lixeira) { folha = null; apagar = c }
+        }
+    }
+    backup?.let { b ->
+        val n = b.paradas.count { !it.partida }
+        fun importar(comParadas: Boolean) {
+            backup = null
+            escopo.launch {
+                try { toasts.mostrar(modelo.importar(b, comParadas)) } catch (e: Exception) { toasts.mostrar("Não foi possível importar o backup.", OdTipoToast.Erro) }
+            }
+        }
+        OdFolhaInferior({ backup = null }, titulo = "Importar backup", descricao = "O arquivo tem uma lista com $n ${if (n == 1) "parada" else "paradas"}, e você já tem uma lista no app.") {
+            OdItemFolha("Só os lugares salvos (manter a minha lista)", OdIcones.Estrela) { importar(false) }
+            OdItemFolha("Tudo (trocar a minha lista pela do arquivo)", Icones.Trocar) { importar(true) }
         }
     }
     apagar?.let { c ->

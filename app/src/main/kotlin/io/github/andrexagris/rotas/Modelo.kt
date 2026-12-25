@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 
@@ -490,36 +491,55 @@ class Modelo(app: Application) : AndroidViewModel(app) {
             ?: throw java.io.IOException("Não foi possível gravar o arquivo.")
     }
 
-    /** Importa um backup: junta os lugares (sem repetir) e troca a lista de paradas pela do arquivo. */
-    suspend fun importar(uri: Uri): String = withContext(Dispatchers.IO) {
+    /** Lê e confere o arquivo inteiro, sem mudar nada ainda. */
+    suspend fun lerBackup(uri: Uri): Backup = withContext(Dispatchers.IO) {
         val texto = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
             ?: throw java.io.IOException("Não foi possível ler o arquivo.")
-        val o = try { JSONObject(texto) } catch (e: Exception) { throw java.io.IOException("O arquivo não é um backup do Rotas.") }
-        if (o.optString("app") != "Rotas") throw java.io.IOException("O arquivo não é um backup do Rotas.")
+        Backup.ler(texto)
+    }
+
+    /** Junta os lugares (sem repetir) e, com [comParadas], troca a lista de paradas e os ajustes pelos do arquivo. */
+    suspend fun importar(b: Backup, comParadas: Boolean): String {
         val existentes = banco.lugares().lista().map { Triple(it.nome, it.lat, it.lon) }.toSet()
-        var novos = 0
-        o.optJSONArray("lugares")?.let { a ->
-            for (i in 0 until a.length()) {
-                val l = a.getJSONObject(i)
-                val t = Triple(l.getString("nome"), l.getDouble("lat"), l.getDouble("lon"))
-                if (t in existentes) continue
-                banco.lugares().inserir(Lugar(nome = t.first, lat = t.second, lon = t.third, endereco = l.optString("endereco")))
-                novos++
-            }
-        }
-        val paradas = ArrayList<Parada>()
-        o.optJSONArray("paradas")?.let { a ->
-            for (i in 0 until a.length()) {
-                val p = a.getJSONObject(i)
-                paradas.add(Parada(ordem = p.getInt("ordem"), nome = p.optString("nome"), lat = p.getDouble("lat"), lon = p.getDouble("lon"),
-                    endereco = p.optString("endereco"), pessoas = p.optInt("pessoas", 1).coerceIn(1, 20), trava = p.optInt("trava", 0),
-                    ultima = p.optBoolean("ultima", false)))
-            }
-        }
-        if (paradas.isNotEmpty()) banco.paradas().substituir(paradas)
-        o.optJSONObject("ajustes")?.let { a -> ajustes.importar(a.keys().asSequence().associateWith { a.opt(it) }) }
+        val novos = b.lugares.filter { Triple(it.nome, it.lat, it.lon) !in existentes }.distinctBy { Triple(it.nome, it.lat, it.lon) }
+        banco.lugares().inserirVarios(novos)
+        val lugares = "${novos.size} ${if (novos.size == 1) "lugar novo" else "lugares novos"}"
+        if (!comParadas) return "Backup importado: $lugares."
+        if (b.paradas.isNotEmpty()) banco.paradas().substituir(b.paradas)
+        ajustes.importar(b.ajustes)
         _config.value = lerConfig()
         invalidar()
-        "Backup importado: $novos ${if (novos == 1) "lugar novo" else "lugares novos"} e ${paradas.count { !it.partida }} paradas."
+        val n = b.paradas.count { !it.partida }
+        return "Backup importado: $lugares e $n ${if (n == 1) "parada" else "paradas"}."
+    }
+}
+
+/** Conteúdo de um arquivo de backup, já conferido. */
+class Backup(val lugares: List<Lugar>, val paradas: List<Parada>, val ajustes: Map<String, Any?>) {
+    companion object {
+        /** Lança IOException com uma mensagem clara se o arquivo não é um backup ou está estragado. */
+        fun ler(texto: String): Backup {
+            val o = try { JSONObject(texto) } catch (e: JSONException) { throw java.io.IOException("O arquivo não é um backup do Rotas.") }
+            if (o.optString("app") != "Rotas") throw java.io.IOException("O arquivo não é um backup do Rotas.")
+            try {
+                val lugares = itens(o, "lugares") { Lugar(nome = it.getString("nome"), lat = lat(it), lon = lon(it), endereco = it.optString("endereco")) }
+                val paradas = itens(o, "paradas") {
+                    Parada(
+                        ordem = it.getInt("ordem"), nome = it.optString("nome"), lat = lat(it), lon = lon(it), endereco = it.optString("endereco"),
+                        pessoas = it.optInt("pessoas", 1).coerceIn(1, 20), trava = it.optInt("trava", 0).coerceIn(0, 40), ultima = it.optBoolean("ultima", false),
+                    )
+                }
+                if (paradas.count { it.partida } > 1) throw JSONException("mais de uma partida")
+                val a = o.optJSONObject("ajustes")
+                return Backup(lugares, paradas, a?.keys()?.asSequence()?.associateWith { a.opt(it) }.orEmpty())
+            } catch (e: JSONException) {
+                throw java.io.IOException("O backup está incompleto ou estragado. Nada foi mudado.")
+            }
+        }
+
+        private fun <T> itens(o: JSONObject, nome: String, ler: (JSONObject) -> T): List<T> =
+            o.optJSONArray(nome)?.let { a -> (0 until a.length()).map { ler(a.getJSONObject(it)) } }.orEmpty()
+        private fun lat(o: JSONObject) = o.getDouble("lat").also { if (it !in -90.0..90.0) throw JSONException("latitude") }
+        private fun lon(o: JSONObject) = o.getDouble("lon").also { if (it !in -180.0..180.0) throw JSONException("longitude") }
     }
 }
