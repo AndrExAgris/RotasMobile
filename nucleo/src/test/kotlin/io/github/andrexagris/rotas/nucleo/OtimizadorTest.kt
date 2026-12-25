@@ -71,6 +71,48 @@ class OtimizadorTest {
         Otimizador.resolver(Problema(reta(listOf(1.0, 2.0)), intArrayOf(1, 1), 3, 4))
     }
 
+    // ---------- número de carros ----------
+
+    @Test
+    fun carrosMinimosContaOsGruposInteiros() {
+        assertEquals(1, Otimizador.carrosMinimos(IntArray(0), 4))
+        assertEquals(2, Otimizador.carrosMinimos(intArrayOf(1, 1, 1, 1, 1), 4))
+        // 3 + 3 + 2 = 8 pessoas, mas nenhum par cabe junto num carro de 4
+        assertEquals(3, Otimizador.carrosMinimos(intArrayOf(3, 3, 2), 4))
+        assertEquals(2, Otimizador.carrosMinimos(intArrayOf(3, 1, 2, 2), 4))
+        // travadas em carros diferentes, ou duas últimas: não dividem o carro
+        assertEquals(2, Otimizador.carrosMinimos(intArrayOf(1, 1), 4, travas = intArrayOf(1, 2)))
+        assertEquals(2, Otimizador.carrosMinimos(intArrayOf(1, 1, 1), 4, ultimas = booleanArrayOf(true, true, false)))
+    }
+
+    @Test
+    fun carrosMinimosIgualAForcaBruta() {
+        val rnd = Random(21)
+        repeat(150) {
+            val n = 1 + rnd.nextInt(6)
+            val lotacao = 2 + rnd.nextInt(5)
+            val pessoas = IntArray(n) { 1 + rnd.nextInt(lotacao) }
+            val ultimas = BooleanArray(n) { rnd.nextInt(4) == 0 }
+            val travas = IntArray(n) { if (rnd.nextInt(4) == 0) 1 + rnd.nextInt(2) else 0 }
+            if ((1..2).any { c -> (0 until n).filter { travas[it] == c }.let { g -> g.sumOf { pessoas[it] } > lotacao || g.count { ultimas[it] } > 1 } }) return@repeat
+            // todas as formas de separar as paradas em grupos
+            var melhor = Int.MAX_VALUE
+            val grupo = IntArray(n)
+            fun separar(i: Int, usados: Int) {
+                if (i == n) {
+                    val grupos = (0 until usados).map { g -> (0 until n).filter { grupo[it] == g } }
+                    val ok = grupos.all { g -> g.sumOf { pessoas[it] } <= lotacao && g.count { ultimas[it] } <= 1 && g.map { travas[it] }.filter { it > 0 }.toSet().size <= 1 } &&
+                        (1..2).all { c -> grupos.count { g -> g.any { travas[it] == c } } <= 1 }
+                    if (ok) melhor = minOf(melhor, usados)
+                    return
+                }
+                for (g in 0..usados) { grupo[i] = g; separar(i + 1, maxOf(usados, g + 1)) }
+            }
+            separar(0, 0)
+            assertEquals("pessoas=${pessoas.toList()} lotação=$lotacao travas=${travas.toList()} últimas=${ultimas.toList()}", melhor, Otimizador.carrosMinimos(pessoas, lotacao, travas, ultimas))
+        }
+    }
+
     // ---------- mesmo destino ----------
 
     @Test
@@ -323,6 +365,10 @@ class OtimizadorTest {
         val r = Otimizador.resolver(p)
         val ms = (System.nanoTime() - t0) / 1e6
         println("15 paradas, 4 carros: ${"%.0f".format(ms)} ms")
+        val folgado = Problema(p.d, IntArray(n) { 1 }, 5, 20)
+        val t1 = System.nanoTime()
+        Otimizador.resolver(folgado).solucoes.forEach { conferirSolucao(folgado, it) }
+        println("15 paradas, 5 carros com folga: ${"%.0f".format((System.nanoTime() - t1) / 1e6)} ms")
         assertTrue(r.exato)
         r.solucoes.forEach { conferirSolucao(p, it) }
     }

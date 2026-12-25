@@ -307,11 +307,13 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         _calculo.value = null
     }
 
-    /** Carros calculados: total de pessoas ÷ lotação, arredondado para cima (pelo menos 1, no máximo o número de paradas). */
+    /** Carros calculados: o menor número em que o grupo cabe, sem separar quem desce (ou sobe) junto e respeitando as travas. */
     fun carrosAutomaticos(lista: List<Parada> = paradas, cfg: Configuracao = _config.value): Int {
         if (lista.isEmpty()) return 1
-        val pessoas = lista.sumOf { it.pessoas }
-        return ((pessoas + cfg.lotacaoAtual - 1) / cfg.lotacaoAtual).coerceIn(1, lista.size)
+        return Otimizador.carrosMinimos(
+            IntArray(lista.size) { lista[it].pessoas }, cfg.lotacaoAtual,
+            IntArray(lista.size) { lista[it].trava }, BooleanArray(lista.size) { !cfg.modo.destino && lista[it].ultima },
+        )
     }
 
     fun carrosEmUso(lista: List<Parada> = paradas, cfg: Configuracao = _config.value): Int =

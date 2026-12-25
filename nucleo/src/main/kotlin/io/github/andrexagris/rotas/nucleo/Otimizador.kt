@@ -66,6 +66,60 @@ object Otimizador {
         for (i in 0..n) for (j in 0..n) if (p.d[i][j].isInfinite()) throw ProblemaInvalido("Não há caminho de carro entre dois pontos. Ajuste o pino da parada.")
     }
 
+    /**
+     * Menor número de carros em que o grupo cabe de verdade. Não basta dividir o total de pessoas pela lotação:
+     * três grupos de 3, 3 e 2 pessoas somam 8, mas não cabem em 2 carros de 4, porque quem desce junto vai junto.
+     * Conta também as paradas que não podem dividir o carro (travadas em carros diferentes ou como última).
+     */
+    fun carrosMinimos(pessoas: IntArray, lotacao: Int, travas: IntArray = IntArray(pessoas.size), ultimas: BooleanArray = BooleanArray(pessoas.size)): Int {
+        val n = pessoas.size
+        if (n == 0) return 1
+        val base = ((pessoas.sum() + lotacao - 1) / lotacao).coerceIn(1, n)
+        if (pessoas.any { it > lotacao }) return base // quem calcula avisa que essa parada não cabe
+        // o número do carro travado não importa aqui, só quem fica com quem
+        val rotulos = travas.filter { it > 0 }.distinct().sorted()
+        val t = IntArray(n) { if (travas[it] > 0) rotulos.indexOf(travas[it]) + 1 else 0 }
+        for (k in base..n) if (acharDivisao(pessoas, k, lotacao, t, ultimas) != null) return k
+        return base
+    }
+
+    /** Uma divisão válida qualquer (o carro 0..k-1 de cada parada), sem olhar distâncias; null se não achar. */
+    internal fun acharDivisao(pessoas: IntArray, carros: Int, lotacao: Int, travas: IntArray, ultimas: BooleanArray): IntArray? {
+        val n = pessoas.size
+        if (n < carros || travas.any { it > carros }) return null
+        val carro = IntArray(n) { travas[it] - 1 }
+        val carga = IntArray(carros); val temUltima = BooleanArray(carros)
+        for (i in 0 until n) if (carro[i] >= 0) {
+            carga[carro[i]] += pessoas[i]
+            if (ultimas[i]) { if (temUltima[carro[i]]) return null; temUltima[carro[i]] = true }
+        }
+        if (carga.any { it > lotacao }) return null
+        // os grupos maiores primeiro: as tentativas que não dão certo aparecem cedo
+        val soltas = (0 until n).filter { carro[it] < 0 }.sortedWith(compareByDescending<Int> { pessoas[it] }.thenByDescending { ultimas[it] })
+        var passos = 0
+        fun colocar(k: Int): Boolean {
+            if (k == soltas.size) return true
+            if (++passos > 100_000) return false
+            val i = soltas[k]
+            val vistos = HashSet<Int>()
+            for (c in 0 until carros) {
+                if (carga[c] + pessoas[i] > lotacao || (ultimas[i] && temUltima[c])) continue
+                if (!vistos.add(carga[c] * 2 + if (temUltima[c]) 1 else 0)) continue // carro igual a um já tentado
+                carga[c] += pessoas[i]; if (ultimas[i]) temUltima[c] = true; carro[i] = c
+                if (colocar(k + 1)) return true
+                carga[c] -= pessoas[i]; if (ultimas[i]) temUltima[c] = false; carro[i] = -1
+            }
+            return false
+        }
+        if (!colocar(0)) return null
+        // cada carro com pelo menos uma parada
+        for (c in 0 until carros) if (carro.none { it == c }) {
+            val i = soltas.firstOrNull { s -> carro.count { it == carro[s] } > 1 } ?: return null
+            carro[i] = c
+        }
+        return carro
+    }
+
     fun resolver(p: Problema, semente: Long = 1): Resultado {
         validar(p)
         if (p.destino) {
@@ -97,6 +151,8 @@ object Otimizador {
         val total = 1 shl n
         // Held-Karp com as 3 melhores: hk[(mask*n + j)*3 + r] = custo do r-ésimo melhor caminho que sai da
         // partida, visita mask e termina em j.
+        val pessoasMask = IntArray(total)
+        for (mask in 1 until total) { val low = Integer.numberOfTrailingZeros(mask); pessoasMask[mask] = pessoasMask[mask and (mask - 1)] + p.pessoas[low] }
         val hk = FloatArray(total * n * 3) { INF }
         val hkPrevJ = ByteArray(total * n * 3)
         val hkPrevR = ByteArray(total * n * 3)
@@ -104,6 +160,7 @@ object Otimizador {
         for (i in 0 until n) if (p.ultimas[i]) ultimaMask = ultimaMask or (1 shl i)
         for (j in 0 until n) { val e = ((1 shl j) * n + j) * 3; hk[e] = p.d[0][j + 1].toFloat(); hkPrevJ[e] = -1 }
         for (mask in 1 until total) {
+            if (pessoasMask[mask] >= p.lotacao) continue // carro cheio: ninguém mais entra
             for (j in 0 until n) {
                 if (mask and (1 shl j) == 0) continue
                 if (ultimaMask and (1 shl j) != 0) continue // a última parada não segue para outra
@@ -112,6 +169,7 @@ object Otimizador {
                 for (k in 0 until n) {
                     if (mask and (1 shl k) != 0) continue
                     val nm = mask or (1 shl k)
+                    if (pessoasMask[nm] > p.lotacao) continue // não cabe num carro: esse grupo nunca é usado
                     val dest = (nm * n + k) * 3
                     val djk = p.d[j + 1][k + 1].toFloat()
                     for (r in 0 until 3) {
@@ -144,8 +202,6 @@ object Otimizador {
 
         // grupos válidos: lotação e travas (as paradas travadas no mesmo carro ficam juntas, e carros
         // diferentes não se misturam)
-        val pessoasMask = IntArray(total)
-        for (mask in 1 until total) { val low = Integer.numberOfTrailingZeros(mask); pessoasMask[mask] = pessoasMask[mask and (mask - 1)] + p.pessoas[low] }
         val travaMask = IntArray(p.carros + 1)
         for (i in 0 until n) if (p.travas[i] > 0) travaMask[p.travas[i]] = travaMask[p.travas[i]] or (1 shl i)
         val valido = BooleanArray(total) { mask ->
@@ -173,8 +229,12 @@ object Otimizador {
         }
         for (c in 2..k) {
             val fc = f[c]; val fa = f[c - 1]
-            for (mask in 1 until total) {
-                if (Integer.bitCount(mask) < c) continue
+            // Só interessa dividir tudo em k grupos. O grupo escolhido por último em cada nível leva a menor parada,
+            // então os níveis intermediários nunca têm a parada 0, e o nível k só precisa do conjunto completo.
+            val masks = if (c == k) (total - 1)..(total - 1) else 2 until total step 2
+            for (mask in masks) {
+                val bits = Integer.bitCount(mask)
+                if (bits < c || bits > n - (k - c)) continue
                 val low = mask and -mask
                 val resto = mask xor low
                 val b = mask * 3
