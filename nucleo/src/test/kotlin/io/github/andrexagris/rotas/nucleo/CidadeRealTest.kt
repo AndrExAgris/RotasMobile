@@ -18,8 +18,13 @@ class CidadeRealTest {
         assumeTrue("sem -Drotas.cidade", caminho != null && File(caminho).exists())
         val json = File(caminho!!)
 
+        val etapas = LinkedHashMap<EtapaPreparacao, Long>()
         var t0 = System.nanoTime()
-        val cidade = json.bufferedReader().use { Preparacao.preparar("Joinville", it, json.length(), Ponto(-26.3045, -48.8487)) }
+        val cidade = json.bufferedReader().use {
+            Preparacao.preparar("Joinville", it, json.length(), Ponto(-26.3045, -48.8487)) { e, _ -> etapas.putIfAbsent(e, System.nanoTime()) }
+        }
+        val fins = etapas.values.drop(1) + System.nanoTime()
+        println("Etapas: " + etapas.entries.zip(fins).joinToString { (e, f) -> "${e.key.name} ${(f - e.value) / 1_000_000} ms" })
         val prep = (System.nanoTime() - t0) / 1e6
 
         val arquivo = File.createTempFile("cidade", ".rotas")

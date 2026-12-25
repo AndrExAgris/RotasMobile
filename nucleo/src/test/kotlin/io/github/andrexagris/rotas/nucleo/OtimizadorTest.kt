@@ -345,6 +345,51 @@ class OtimizadorTest {
         }
     }
 
+    /** Distância média da aproximação para o ótimo, em casos em que ainda dá para calcular o exato. */
+    @Test
+    fun aproximacaoComCarrosCheiosQuaseIgualAoExato() {
+        val rnd = Random(77)
+        var soma = 0.0; var pior = 0.0; var casos = 0
+        for (destino in listOf(false, true)) repeat(12) {
+            val n = 12 + rnd.nextInt(3)
+            val pessoas = IntArray(n) { if (rnd.nextInt(4) == 0) 2 else 1 }
+            val travas = IntArray(n).also { t -> if (it % 3 == 0) { t[0] = 1; t[5] = 2 } }
+            val ultimas = BooleanArray(n).also { u -> if (!destino && it % 4 == 0) u[3] = true }
+            val carros = Otimizador.carrosMinimos(pessoas, 4, travas, ultimas)
+            val p = Problema(matrizAleatoria(n, rnd), pessoas, carros, 4, travas, ultimas)
+            val exato = Otimizador.exato(p)[0].metros
+            val aprox = Otimizador.aproximado(p)
+            aprox.forEach { conferirSolucao(p, it) }
+            val dif = aprox[0].metros / exato - 1
+            soma += dif; pior = maxOf(pior, dif); casos++
+        }
+        println("Aproximação com carros cheios: média +${"%.2f".format(100 * soma / casos)}%, pior +${"%.2f".format(100 * pior)}%")
+        assertTrue("média longe do ótimo: ${soma / casos}", soma / casos < 0.01)
+        assertTrue("pior caso longe do ótimo: $pior", pior < 0.05)
+    }
+
+    @Test
+    fun aproximadoNoLimiteDeParadas() {
+        val rnd = Random(40)
+        val n = Otimizador.LIMITE_PARADAS
+        for ((carros, lotacao) in listOf(10 to 4, 1 to Int.MAX_VALUE, 6 to 8)) {
+            val p = Problema(matrizAleatoria(n, rnd), IntArray(n) { 1 }, carros, lotacao)
+            val t0 = System.nanoTime()
+            val r = Otimizador.resolver(p)
+            println("$n paradas, $carros carros: ${"%.0f".format((System.nanoTime() - t0) / 1e6)} ms, ${Texto.distancia(r.solucoes[0].metros)}")
+            r.solucoes.forEach { conferirSolucao(p, it) }
+        }
+    }
+
+    @Test
+    fun aproximadoAchaDivisaoQuandoOsCarrosEnchemJusto() {
+        // 6 grupos de 3 e 6 de 1 em 6 carros de 4, mais 2 carros com 2+2: só cabe de um jeito
+        val rnd = Random(8)
+        val pessoas = intArrayOf(1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3)
+        val p = Problema(matrizAleatoria(16, rnd), pessoas, 8, 4)
+        Otimizador.resolver(p).solucoes.forEach { conferirSolucao(p, it) }
+    }
+
     @Test
     fun acimaDe15UsaAproximacaoEAvisa() {
         val rnd = Random(5)

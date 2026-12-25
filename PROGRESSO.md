@@ -23,3 +23,4 @@ Início: 25/12/2026, 13:34 UTC (10:34 em Brasília). Para voltar ao que era: tag
 ## Ciclos
 
 1. **Algoritmo exato e número de carros.** 15 paradas em 4 carros: 870 → 94 ms (só calcula grupos que cabem num carro e só as divisões que levam à resposta). Bug corrigido: o número automático de carros dividia pessoas por lugares e recusava grupos como 3+3+2 em carros de 4; agora acha o menor número em que o grupo cabe de verdade. Próxima: aproximação.
+2. **Aproximação (mais de 15 paradas).** Busca nova, com trocas entre carros cheios (antes só movia uma parada para carro com vaga). Contra o exato, com carros cheios: média de +1,66% → 0,00%, pior caso +8,78% → 0,00%; 40 paradas em 10 carros: 49,9 → 46,4 km. Corrigido: listas possíveis eram recusadas quando os carros enchiam justo. Próxima: preparar cidade.
