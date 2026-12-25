@@ -70,6 +70,8 @@ fun CampoTexto(
     acao: ImeAction = ImeAction.Done,
     aoConfirmar: () -> Unit = {},
     icone: ImageVector? = null,
+    /** Algo no fim do campo, como o botão de limpar. */
+    fim: (@Composable () -> Unit)? = null,
 ) {
     val c = OdTema.cores
     OutlinedTextField(
@@ -82,6 +84,7 @@ fun CampoTexto(
         isError = erro != null,
         singleLine = true,
         leadingIcon = icone?.let { { Icon(it, null, Modifier.size(20.dp)) } },
+        trailingIcon = fim,
         keyboardOptions = KeyboardOptions(
             capitalization = if (numerico) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
             keyboardType = if (numerico) KeyboardType.Number else KeyboardType.Text,

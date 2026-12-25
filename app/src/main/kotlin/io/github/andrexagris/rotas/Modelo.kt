@@ -16,6 +16,7 @@ import io.github.andrexagris.rotas.nucleo.Cidade
 import io.github.andrexagris.rotas.nucleo.Distancias
 import io.github.andrexagris.rotas.nucleo.Encaixador
 import io.github.andrexagris.rotas.nucleo.Encaixe
+import io.github.andrexagris.rotas.nucleo.Geo
 import io.github.andrexagris.rotas.nucleo.Otimizador
 import io.github.andrexagris.rotas.nucleo.Ponto
 import io.github.andrexagris.rotas.nucleo.Preparacao
@@ -305,7 +306,11 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     // ---------------- Lugares ----------------
 
     fun salvarLugar(nome: String, lat: Double, lon: Double, endereco: String) {
-        viewModelScope.launch { banco.lugares().inserir(Lugar(nome = nome, lat = lat, lon = lon, endereco = endereco)) }
+        viewModelScope.launch {
+            // salvar de novo o mesmo lugar não cria outro igual
+            val igual = banco.lugares().lista().firstOrNull { it.nome.equals(nome, ignoreCase = true) && Geo.distancia(it.lat, it.lon, lat, lon) < 30 }
+            if (igual == null) banco.lugares().inserir(Lugar(nome = nome, lat = lat, lon = lon, endereco = endereco))
+        }
     }
 
     fun atualizarLugar(l: Lugar) { viewModelScope.launch { banco.lugares().atualizar(l) } }

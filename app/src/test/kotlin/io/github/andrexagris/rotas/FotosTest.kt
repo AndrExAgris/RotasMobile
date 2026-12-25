@@ -51,7 +51,8 @@ class FotosTest : BaseTelas() {
 
     @Test fun novaParada() {
         amigos(); tocarAcao("Abrir ou recolher a lista"); tocar("Adicionar parada", parte = true); foto("13-nova-parada")
-        tocar("Buscar endereço", parte = true); digitar("Rua", "blumenau"); esperar("resultado") { existe("Rua Blumenau") || existe("Avenida Blumenau") }; foto("14-busca")
+        digitar("Rua e número", "blumenau 500"); esperar("resultado") { existe("Rua Blumenau, 500") || existe("Avenida Blumenau, 500") }; foto("14-busca")
+        tocar("Blumenau, 500", parte = true); esperarTexto("rraste o pino"); foto("14b-confirmar")
     }
 
     @Test fun lugaresEConfiguracoes() {

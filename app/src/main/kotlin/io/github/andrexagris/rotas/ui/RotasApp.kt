@@ -42,10 +42,11 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
     val calculo by modelo.calculo.collectAsState()
 
     var aba by rememberSaveable { mutableStateOf("inicio") }
-    var objetivo by remember { mutableStateOf<Objetivo?>(null) }
+    var objetivoChave by rememberSaveable { mutableStateOf<String?>(null) }
     var verResultado by remember { mutableStateOf(false) }
-    var novaCidade by remember { mutableStateOf(false) }
+    var novaCidade by rememberSaveable { mutableStateOf(false) }
     val todas by modelo.paradasTodas.collectAsState()
+    val lugares by modelo.lugares.collectAsState()
     val config by modelo.config.collectAsState()
     /** Escolha do tipo de cálculo: "novo" (lista vazia ou cálculo novo), "trocar" ou null. */
     var escolhaModo by rememberSaveable { mutableStateOf<String?>(null) }
@@ -74,12 +75,12 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
     val lista = cidades ?: return // ainda lendo o banco
     val p = preparo
     val ab = aberta
-    val obj = objetivo
+    val obj = remember(objetivoChave, todas != null, lugares.isNotEmpty()) { Objetivo.de(objetivoChave, todas.orEmpty(), lugares) }
     val calc = calculo
     when {
         p != null -> TelaPreparo(p, modelo, toasts, aoDesistir = { })
         lista.isEmpty() || novaCidade -> TelaCidade(modelo, toasts, primeira = lista.isEmpty(), aoVoltar = { novaCidade = false })
-        obj != null && ab != null -> FluxoLocal(obj, modelo, ab, toasts) { objetivo = null }
+        obj != null && ab != null -> FluxoLocal(obj, modelo, ab, toasts) { objetivoChave = null }
         verResultado && calc != null && ab != null -> {
             BackHandler { verResultado = false }
             TelaResultado(modelo, ab, calc, toasts) { verResultado = false }
@@ -88,7 +89,7 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
             BackHandler(enabled = aba != "inicio") { aba = "inicio" }
             when (aba) {
                 "mais" -> TelaConfiguracoes(modelo, prefs, aoMudarAparencia, toasts, barra, aoNovaCidade = { novaCidade = true })
-                "lugares" -> TelaLugares(modelo, ab != null, toasts, barra) { objetivo = it }
+                "lugares" -> TelaLugares(modelo, ab != null, toasts, barra) { objetivoChave = it.chave }
                 else -> if (ab != null && escolhaModo != null) {
                     val trocando = escolhaModo == "trocar"
                     if (trocando) BackHandler { escolhaModo = null }
@@ -98,7 +99,7 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
                     ) { m -> modelo.mudarConfig(config.copy(modo = m)); escolhaModo = null }
                 } else if (ab != null) {
                     TelaInicio(
-                        modelo, ab, toasts, barra, aoEscolher = { objetivo = it }, aoVerResultado = { verResultado = true },
+                        modelo, ab, toasts, barra, aoEscolher = { objetivoChave = it.chave }, aoVerResultado = { verResultado = true },
                         aoNovoCalculo = { escolhaModo = "novo" }, aoTrocarModo = { escolhaModo = "trocar" },
                     )
                 } else OdTelaApp("Rotas", toasts = toasts, barraInferior = barra) { padding ->
