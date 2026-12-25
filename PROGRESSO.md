@@ -41,3 +41,28 @@ Início: 25/12/2026, 13:34 UTC (10:34 em Brasília). Para voltar ao que era: tag
 ## Entrega
 
 Versão 0.3.0 (versionCode 4). Medido de novo nas mesmas condições (Joinville, JVM do servidor): preparação 3222 → 2341 ms, arquivo 2,07 → 0,77 MB, carregar 155 → 159 ms, 10 paradas 45 a 111 → 42 a 92 ms. 83 testes passando.
+
+# Rodada de dezembro de 2026 (versão 0.4.0)
+
+Ponto de volta: tag local `antes-rodada-dez-2026` (e566e2d, versão 0.3.0). Open Design 2.2.0, igual ao clone.
+
+## O que foi descoberto antes de programar
+
+- **Google Maps**: o link oficial aceita até 9 paradas no meio no app e só 3 quando abre no navegador do celular, com no máximo 2.048 caracteres. Fonte: https://developers.google.com/maps/documentation/urls/get-started
+- **Uber**: a documentação diz "You can provide multiple drop parameters to enable multi-stop" (`pickup` e `drop[0]`, `drop[1]`... em JSON). Não diz quantas paradas aceita e pede um `client_id`, que exige cadastro: o app não manda. Fonte: https://developer.uber.com/docs/riders/ride-requests/tutorials/deep-links/introduction (a página ao vivo respondeu 404 à leitura automática; foi lida a cópia de 23/11/2026 no web.archive.org). Só testando no celular.
+- **Servidor principal** (overpass-api.de): aceita até umas 10.000 consultas e 1 GB por dia por pessoa, mas o wiki desaconselha o uso em aplicativos que só consomem os dados. Fontes: https://dev.overpass-api.de/overpass-doc/en/preface/commons.html e https://wiki.openstreetmap.org/wiki/Overpass_API
+- **Servidor reserva escolhido**: overpass.private.coffee, mundial, sem limite de consultas, liberado para qualquer projeto. Pede User-Agent com o nome e um contato do projeto, uma consulta por vez e que o app cite a política de privacidade dele. Fonte: https://overpass.private.coffee/ . Descartados: VK Maps (Rússia; sem termos claros), ovp.dresel.systems (servidor particular pequeno) e os que pedem chave.
+
+## Itens
+
+- [x] Núcleo: volta à partida, posição travada (exato e aproximado), avisos de travas incompatíveis, ordem manual, links, leitura da lista colada. Conferido contra força bruta.
+- [ ] Banco versão 3 (posição travada, grupos), backup versão 2
+- [ ] Voltar ao ponto de partida (Entrega) nas telas
+- [ ] Posição travada nas telas
+- [ ] Ordem manual (arrastar)
+- [ ] Google Maps e Uber
+- [ ] Grupos salvos
+- [ ] Colar lista de endereços
+- [ ] Preparo em segundo plano e servidor reserva
+- [ ] Rodadas 1 a 5
+- [ ] Entrega 0.4.0

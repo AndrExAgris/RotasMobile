@@ -258,6 +258,7 @@ class OtimizadorTest {
             // parada travada como última: no máximo uma por carro, e no fim
             val u = g.filter { p.ultimas[it] }
             if (u.size > 1 || (u.size == 1 && g.last() != u[0])) return false
+            if (g.withIndex().any { (k, i) -> p.posicoes[i] != 0 && p.posicoes[i] != k + 1 }) return false
         }
         for (c in 1..p.carros) {
             val comTrava = grupos.count { g -> g.any { p.travas[it] == c } }
@@ -274,6 +275,7 @@ class OtimizadorTest {
             assertTrue(r.paradas.isNotEmpty())
             assertTrue(r.paradas.sumOf { p.pessoas[it] } <= p.lotacao)
             for (i in r.paradas) if (p.travas[i] > 0) assertEquals(p.travas[i], r.carro)
+            r.paradas.forEachIndexed { k, i -> if (p.posicoes[i] > 0) assertEquals("posição da parada $i", p.posicoes[i], k + 1) }
             for (i in r.paradas) if (p.ultimas[i]) assertEquals("parada $i travada como última", i, r.paradas.last())
             assertEquals(Otimizador.custo(p, r.paradas), r.metros, 1e-6)
         }
@@ -289,7 +291,17 @@ class OtimizadorTest {
     @Test
     fun mesmoDestinoIgualAForcaBrutaAte8Paradas() = compararComForcaBruta(semente = 44, comUltimas = false, destino = true)
 
-    private fun compararComForcaBruta(semente: Long, comUltimas: Boolean, destino: Boolean) {
+    @Test
+    fun voltaAPartidaIgualAForcaBrutaAte8Paradas() = compararComForcaBruta(semente = 45, comUltimas = true, destino = false, volta = true)
+
+    @Test
+    fun posicaoTravadaIgualAForcaBrutaAte8Paradas() {
+        compararComForcaBruta(semente = 46, comUltimas = true, destino = false, comPosicoes = true)
+        compararComForcaBruta(semente = 47, comUltimas = false, destino = true, comPosicoes = true)
+        compararComForcaBruta(semente = 48, comUltimas = false, destino = false, comPosicoes = true, volta = true)
+    }
+
+    private fun compararComForcaBruta(semente: Long, comUltimas: Boolean, destino: Boolean, volta: Boolean = false, comPosicoes: Boolean = false) {
         val rnd = Random(semente)
         var casos = 0
         for (n in 1..8) {
@@ -301,7 +313,8 @@ class OtimizadorTest {
                 val lotacao = maxOf(pessoas.max(), (pessoas.sum() + carros - 1) / carros + rnd.nextInt(2))
                 val travas = IntArray(n) { if (rnd.nextInt(5) == 0) 1 + rnd.nextInt(carros) else 0 }
                 val ultimas = BooleanArray(n) { comUltimas && rnd.nextInt(4) == 0 }
-                val p = Problema(d, pessoas, carros, lotacao, travas, ultimas, destino)
+                val posicoes = IntArray(n) { if (comPosicoes && rnd.nextInt(3) == 0) 1 + rnd.nextInt(n) else 0 }
+                val p = Problema(d, pessoas, carros, lotacao, travas, ultimas, destino, posicoes, volta)
                 val esperado = forcaBruta(p)
                 val r = try { Otimizador.resolver(p) } catch (e: ProblemaInvalido) {
                     // só pode recusar se a força bruta também não achou solução
@@ -316,7 +329,7 @@ class OtimizadorTest {
                 casos++
             }
         }
-        assertTrue("poucos casos válidos: $casos", casos > 40)
+        assertTrue("poucos casos válidos: $casos", casos > if (comPosicoes) 25 else 40)
     }
 
     @Test
@@ -423,11 +436,12 @@ class OtimizadorTest {
     fun validarGrupoConcordaComForcaBruta() {
         val rnd = Random(77)
         var impossiveis = 0
-        repeat(400) {
+        repeat(1200) { it0 ->
             val n = 1 + rnd.nextInt(6); val k = 1 + rnd.nextInt(minOf(n, 3)); val lot = 2 + rnd.nextInt(4)
             val pessoas = IntArray(n) { 1 + rnd.nextInt(3) }
             val travas = IntArray(n) { if (rnd.nextInt(3) == 0) 1 + rnd.nextInt(k) else 0 }
             val ultimas = BooleanArray(n) { rnd.nextInt(5) == 0 }
+            val posicoes = IntArray(n) { if (it0 % 2 == 1 && rnd.nextInt(3) == 0) 1 + rnd.nextInt(n) else 0 }
             var existe = false
             val carro = IntArray(n)
             fun tentar(i: Int) {
@@ -435,17 +449,127 @@ class OtimizadorTest {
                 if (i == n) {
                     existe = (0 until k).all { c ->
                         val g = (0 until n).filter { carro[it] == c }
-                        g.isNotEmpty() && g.sumOf { pessoas[it] } <= lot && g.count { ultimas[it] } <= 1
+                        g.isNotEmpty() && g.sumOf { pessoas[it] } <= lot && g.count { ultimas[it] } <= 1 && temOrdem(g, posicoes, ultimas)
                     }
                     return
                 }
                 for (c in 0 until k) if (travas[i] == 0 || travas[i] == c + 1) { carro[i] = c; tentar(i + 1) }
             }
             tentar(0)
-            val aceita = try { Otimizador.validarGrupo(Problema(emptyArray(), pessoas, k, lot, travas, ultimas)); true } catch (e: ProblemaInvalido) { false }
-            assertEquals("pessoas ${pessoas.toList()} carros $k lotação $lot travas ${travas.toList()} últimas ${ultimas.toList()}", existe, aceita)
+            val aceita = try { Otimizador.validarGrupo(Problema(emptyArray(), pessoas, k, lot, travas, ultimas, posicoes = posicoes)); true } catch (e: ProblemaInvalido) { false }
+            assertEquals("pessoas ${pessoas.toList()} carros $k lotação $lot travas ${travas.toList()} últimas ${ultimas.toList()} posições ${posicoes.toList()}", existe, aceita)
             if (!existe) impossiveis++
         }
-        assertTrue(impossiveis in 50..350)
+        assertTrue("$impossiveis", impossiveis in 150..1050)
+    }
+
+    /** Alguma ordem do grupo respeita as posições e a última? */
+    private fun temOrdem(g: List<Int>, posicoes: IntArray, ultimas: BooleanArray): Boolean {
+        fun montar(k: Int, resto: List<Int>): Boolean = resto.isEmpty() || resto.any { i ->
+            (posicoes[i] == 0 || posicoes[i] == k) && (!ultimas[i] || resto.size == 1) && montar(k + 1, resto - i)
+        }
+        return montar(1, g)
+    }
+
+    // ---------- volta à partida, posição travada e ordem manual ----------
+
+    @Test
+    fun aVoltaMudaAMelhorOrdem() {
+        // só a parada 1 tem volta barata para a partida: com a volta na conta, ela passa a ser a última
+        val d = arrayOf(
+            doubleArrayOf(0.0, 100.0, 100.0),
+            doubleArrayOf(100.0, 0.0, 100.0), // da parada 0: voltar custa 100, ir à 1 custa 100
+            doubleArrayOf(900.0, 90.0, 0.0),  // da parada 1: voltar custa 900, ir à 0 custa 90
+        )
+        assertEquals(listOf(1, 0), Otimizador.resolver(Problema(d, intArrayOf(1, 1), 1, 9)).solucoes[0].rotas[0].paradas)
+        val comVolta = Otimizador.resolver(Problema(d, intArrayOf(1, 1), 1, 9, volta = true)).solucoes
+        assertEquals(listOf(1, 0), comVolta[0].rotas[0].paradas); assertEquals(290.0, comVolta[0].metros, 1e-6)
+        assertEquals(1100.0, comVolta[1].metros, 1e-6)
+        // com a parada 0 longe da partida na volta, a ordem se inverte
+        d[1][0] = 2000.0
+        assertEquals(listOf(0, 1), Otimizador.resolver(Problema(d, intArrayOf(1, 1), 1, 9, volta = true)).solucoes[0].rotas[0].paradas)
+    }
+
+    @Test
+    fun posicaoTravadaRecalculaOResto() {
+        val d = reta(listOf(1000.0, 2000.0, 3000.0))
+        // a de 3 km tem que ser a primeira: 0 → 3 → 2 → 1 ou 0 → 3 → 1 → 2, a primeira é menor
+        val s = Otimizador.resolver(Problema(d, IntArray(3) { 1 }, 1, 9, posicoes = intArrayOf(0, 0, 1))).solucoes[0]
+        assertEquals(listOf(2, 1, 0), s.rotas[0].paradas); assertEquals(5000.0, s.metros, 1e-6)
+        // no mesmo destino, a posição também conta do começo do trajeto
+        val m = Otimizador.resolver(Problema(d, IntArray(3) { 1 }, 1, 9, destino = true, posicoes = intArrayOf(1, 0, 0))).solucoes[0]
+        assertEquals(0, m.rotas[0].paradas[0])
+    }
+
+    @Test
+    fun travasIncompativeisDizemPorQue() {
+        val d = reta(listOf(1000.0, 2000.0, 3000.0))
+        fun erro(carros: Int = 1, posicoes: IntArray = IntArray(3), ultimas: BooleanArray = BooleanArray(3), travas: IntArray = IntArray(3)) =
+            try { Otimizador.resolver(Problema(d, IntArray(3) { 1 }, carros, 9, travas, ultimas, posicoes = posicoes, nomes = listOf("Ana", "Bia", "Caio"))); "" } catch (e: ProblemaInvalido) { e.message!! }
+        assertTrue(erro(posicoes = intArrayOf(2, 2, 0)).contains("\"Ana\" e \"Bia\" estão travadas na mesma posição (2)"))
+        assertTrue(erro(posicoes = intArrayOf(4, 0, 0)).contains("a lista tem só 3 paradas"))
+        assertTrue(erro(carros = 2, posicoes = intArrayOf(3, 0, 0)).contains("nenhum chega a 3 paradas"))
+        assertTrue(erro(posicoes = intArrayOf(2, 0, 0), ultimas = booleanArrayOf(true, false, false)).contains("como última e também na posição 2"))
+        assertTrue(erro(posicoes = intArrayOf(0, 3, 0), ultimas = booleanArrayOf(true, false, false)).contains("que é a última"))
+        assertTrue(erro(carros = 2, posicoes = intArrayOf(1, 1, 0), travas = intArrayOf(2, 2, 0)).contains("mesma posição (1) do mesmo carro"))
+        assertEquals("", erro(posicoes = intArrayOf(3, 0, 0), ultimas = booleanArrayOf(true, false, false)))
+        assertEquals("", erro(carros = 2, posicoes = intArrayOf(1, 1, 0)))
+    }
+
+    @Test
+    fun aproximadoComPosicoesEVoltaPertoDoExato() {
+        val rnd = Random(31)
+        var soma = 0.0; var pior = 0.0; var casos = 0
+        repeat(18) { t ->
+            val n = 12 + rnd.nextInt(2)
+            val umCarro = t % 3 == 0
+            val posicoes = IntArray(n).also { it[1] = 2; it[4] = 1; it[7] = if (umCarro) 9 else 3 }
+            val ultimas = BooleanArray(n).also { if (t % 4 == 1) it[9] = true }
+            val p = Problema(matrizAleatoria(n, rnd), IntArray(n) { 1 }, if (umCarro) 1 else 4, if (umCarro) 99 else 4, IntArray(n), ultimas,
+                destino = t % 3 == 2 && t % 4 != 1, posicoes = posicoes, volta = umCarro)
+            val exato = Otimizador.exato(p)[0].metros
+            val aprox = Otimizador.aproximado(p)
+            aprox.forEach { conferirSolucao(p, it) }
+            assertTrue(aprox[0].metros >= exato - 1e-6)
+            val dif = aprox[0].metros / exato - 1
+            soma += dif; pior = maxOf(pior, dif); casos++
+        }
+        println("Aproximação com posições travadas: média +${"%.2f".format(100 * soma / casos)}%, pior +${"%.2f".format(100 * pior)}%")
+        assertTrue("média longe do ótimo: ${soma / casos}", soma / casos < 0.01)
+        assertTrue("pior caso longe do ótimo: $pior", pior < 0.05)
+    }
+
+    @Test
+    fun quarentaParadasComPosicoesEVolta() {
+        val rnd = Random(41); val n = Otimizador.LIMITE_PARADAS
+        for ((carros, lotacao) in listOf(1 to Int.MAX_VALUE, 10 to 4)) {
+            val posicoes = IntArray(n).also { it[3] = 1; it[8] = 2; it[20] = if (carros == 1) 30 else 4 }
+            val p = Problema(matrizAleatoria(n, rnd), IntArray(n) { 1 }, carros, lotacao, posicoes = posicoes, volta = carros == 1)
+            val t0 = System.nanoTime()
+            val r = Otimizador.resolver(p)
+            println("$n paradas com posições, $carros carros: ${"%.0f".format((System.nanoTime() - t0) / 1e6)} ms, ${Texto.distancia(r.solucoes[0].metros)}")
+            r.solucoes.forEach { conferirSolucao(p, it) }
+        }
+    }
+
+    @Test
+    fun ordemManualRefazAContaDoCarro() {
+        val p = Problema(reta(listOf(1000.0, 2000.0, 3000.0)), IntArray(3) { 1 }, 1, 9, volta = true)
+        val melhor = Otimizador.resolver(p).solucoes[0]
+        val nova = OrdemManual.comOrdem(p, melhor, 1, OrdemManual.mover(listOf(0, 1, 2), 0, 1))
+        assertEquals(listOf(1, 0, 2), nova.rotas[0].paradas)
+        assertEquals(2000.0 + 1000 + 2000 + 3000, nova.metros, 1e-6)
+        assertEquals("2,0 km a mais que a melhor ordem", OrdemManual.diferenca(nova.metros, melhor.metros))
+        assertEquals("300 m a menos que a ordem calculada", OrdemManual.diferenca(9700.0, 10000.0))
+        assertEquals("Mesma distância da melhor ordem", OrdemManual.diferenca(10000.0, 10000.0))
+        assertEquals(listOf(1, 2, 0), OrdemManual.mover(listOf(0, 1, 2), 0, 2)); assertEquals(listOf(2, 0, 1), OrdemManual.mover(listOf(0, 1, 2), 2, 0))
+    }
+
+    @Test
+    fun ordemManualRespeitaAsTravas() {
+        val p = Problema(reta(listOf(1000.0, 2000.0, 3000.0)), IntArray(3) { 1 }, 1, 9, ultimas = booleanArrayOf(false, false, true), posicoes = intArrayOf(1, 0, 0))
+        assertEquals(null, OrdemManual.travaContrariada(p, listOf(0, 1, 2)))
+        assertTrue(OrdemManual.travaContrariada(p, listOf(1, 0, 2))!!.contains("posição 1"))
+        assertTrue(OrdemManual.travaContrariada(p, listOf(0, 2, 1))!!.contains("como última"))
     }
 }

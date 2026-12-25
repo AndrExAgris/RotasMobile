@@ -7,8 +7,11 @@ data class RuaEncontrada(val rua: Int, val nome: String, val bairros: List<Strin
     val descricao: String get() = if (bairros.isEmpty()) nome else "$nome · ${bairros.take(2).joinToString(", ")}${if (bairros.size > 2) "…" else ""}"
 }
 
-/** Resultado da busca: as ruas, da mais provável para a menos, e o número que a pessoa digitou junto, se houver. */
-data class ResultadoBusca(val ruas: List<RuaEncontrada>, val numero: Int?)
+/**
+ * Resultado da busca: as ruas, da mais provável para a menos, e o número que a pessoa digitou junto, se houver.
+ * [parecido] = nada bateu exatamente e foi preciso aceitar erros de digitação.
+ */
+data class ResultadoBusca(val ruas: List<RuaEncontrada>, val numero: Int?, val parecido: Boolean = false)
 
 /** Como o ponto do número foi achado. */
 enum class Precisao(val texto: String) {
@@ -53,12 +56,12 @@ class BuscaEndereco(private val c: Cidade) {
         if (q.isEmpty()) return ResultadoBusca(emptyList(), null)
         for (tolerante in listOf(false, true)) {
             // primeiro tudo como nome ("rua 7 de setembro"); depois, cada número do fim para o começo como o da casa
-            procurar(q, null, limite, tolerante).let { if (it.isNotEmpty()) return ResultadoBusca(it, null) }
+            procurar(q, null, limite, tolerante).let { if (it.isNotEmpty()) return ResultadoBusca(it, null, tolerante) }
             for (i in q.indices.reversed()) {
                 if (i == 0 || !q[i].matches(numeroCasa)) continue
                 val antes = if (i > 1 && q[i - 1] in marcaNumero) i - 1 else i
                 val numero = Texto.numeroCasa(q[i])
-                procurar(q.subList(0, antes) + q.subList(i + 1, q.size), numero, limite, tolerante).let { if (it.isNotEmpty()) return ResultadoBusca(it, numero) }
+                procurar(q.subList(0, antes) + q.subList(i + 1, q.size), numero, limite, tolerante).let { if (it.isNotEmpty()) return ResultadoBusca(it, numero, tolerante) }
             }
         }
         return ResultadoBusca(emptyList(), null)

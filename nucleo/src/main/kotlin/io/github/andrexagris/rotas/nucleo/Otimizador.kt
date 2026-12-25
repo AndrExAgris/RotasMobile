@@ -20,14 +20,27 @@ data class Resultado(val solucoes: List<Solucao>, val exato: Boolean)
  * @param pessoas pessoas de cada parada.
  * @param travas 0 = livre; c (1..k) = a parada tem que ir no carro c.
  * @param ultimas true = o carro que tiver essa parada termina nela (só no modo de mesma partida).
+ * @param posicoes 0 = livre; k = a parada é a k-ésima do carro em que estiver.
+ * @param volta true = cada carro volta ao ponto 0 no fim, e essa distância conta (só no modo de mesma partida).
+ * @param nomes como chamar cada parada nas mensagens; sem isso, "parada 3".
  */
 class Problema(
     val d: Array<DoubleArray>, val pessoas: IntArray, val carros: Int, val lotacao: Int,
     val travas: IntArray = IntArray(pessoas.size),
     val ultimas: BooleanArray = BooleanArray(pessoas.size),
     val destino: Boolean = false,
+    val posicoes: IntArray = IntArray(pessoas.size),
+    val volta: Boolean = false,
+    private val nomes: List<String>? = null,
 ) {
     val n get() = pessoas.size
+
+    /** Custo de começar um carro na parada [i] e de terminar nela. */
+    fun custoInicio(i: Int) = if (destino) 0.0 else d[0][i + 1]
+    fun custoFim(i: Int) = if (destino || volta) d[i + 1][0] else 0.0
+
+    internal fun nome(i: Int) = nomes?.get(i)?.let { "\"$it\"" } ?: "${i + 1}"
+    val temPosicoes get() = posicoes.any { it > 0 }
 }
 
 class ProblemaInvalido(mensagem: String) : Exception(mensagem)
@@ -45,7 +58,7 @@ object Otimizador {
         if (p.carros < 1) throw ProblemaInvalido("Escolha pelo menos um carro.")
         if (p.carros > n) throw ProblemaInvalido("Há mais carros (${p.carros}) do que paradas ($n). Cada carro precisa de pelo menos uma parada.")
         val maisCheia = p.pessoas.indices.firstOrNull { p.pessoas[it] > p.lotacao }
-        if (maisCheia != null) throw ProblemaInvalido("A parada ${maisCheia + 1} tem ${p.pessoas[maisCheia]} pessoas, mais do que cabe num carro (${p.lotacao}).")
+        if (maisCheia != null) throw ProblemaInvalido("A parada ${p.nome(maisCheia)} tem ${p.pessoas[maisCheia]} pessoas, mais do que cabe num carro (${p.lotacao}).")
         if (p.pessoas.sum() > p.carros.toLong() * p.lotacao) {
             throw ProblemaInvalido("São ${p.pessoas.sum()} pessoas e só cabem ${p.carros * p.lotacao} em ${p.carros} ${if (p.carros == 1) "carro" else "carros"}.")
         }
@@ -64,13 +77,41 @@ object Otimizador {
                 throw ProblemaInvalido("O carro $c tem duas paradas travadas como última. Ele só pode terminar numa.")
             }
         }
-        if (acharDivisao(p.pessoas, p.carros, p.lotacao, p.travas, p.ultimas) == null) {
-            val comTravas = p.travas.any { it > 0 } || nUltimas > 0
+        validarPosicoes(p)
+        if (acharDivisao(p.pessoas, p.carros, p.lotacao, p.travas, p.ultimas, p.posicoes) == null) {
+            val comTravas = p.travas.any { it > 0 } || nUltimas > 0 || p.temPosicoes
             throw ProblemaInvalido(
                 "Não dá para dividir em ${p.carros} ${if (p.carros == 1) "carro" else "carros"} sem separar quem está junto. Aumente os carros ou os lugares" +
                     if (comTravas) ", ou solte alguma trava." else ".",
             )
         }
+    }
+
+    /** Os conflitos mais comuns das travas de posição, cada um com a sua explicação. */
+    private fun validarPosicoes(p: Problema) {
+        val n = p.n
+        // o carro mais comprido possível: os outros precisam de pelo menos uma parada cada
+        val maior = n - p.carros + 1
+        for (i in 0 until n) if (p.posicoes[i] > maior) throw ProblemaInvalido(
+            "A parada ${p.nome(i)} está travada na posição ${p.posicoes[i]}, mas " +
+                (if (p.carros == 1) "a lista tem só $n ${if (n == 1) "parada" else "paradas"}." else "com ${p.carros} carros nenhum chega a ${p.posicoes[i]} paradas.") + " Solte essa trava.",
+        )
+        fun juntas(i: Int, j: Int) = p.carros == 1 || (p.travas[i] > 0 && p.travas[i] == p.travas[j])
+        for (i in 0 until n) for (j in 0 until n) {
+            if (i == j || !juntas(i, j) || p.posicoes[j] == 0) continue
+            if (i < j && p.posicoes[i] == p.posicoes[j]) throw ProblemaInvalido(
+                "As paradas ${p.nome(i)} e ${p.nome(j)} estão travadas na mesma posição (${p.posicoes[j]}) do mesmo carro. Solte uma delas.",
+            )
+            if (p.ultimas[i] && p.posicoes[i] in 1 until p.posicoes[j]) throw ProblemaInvalido(
+                "A parada ${p.nome(i)} está travada como última e na posição ${p.posicoes[i]}, mas a parada ${p.nome(j)} está travada na posição ${p.posicoes[j]} do mesmo carro. Solte uma das travas.",
+            )
+            if (p.carros == 1 && p.ultimas[i] && p.posicoes[j] == n) throw ProblemaInvalido(
+                "A parada ${p.nome(i)} está travada como última, e a parada ${p.nome(j)} está travada na posição $n, que é a última. Solte uma das travas.",
+            )
+        }
+        if (p.carros == 1) for (i in 0 until n) if (p.ultimas[i] && p.posicoes[i] in 1 until n) throw ProblemaInvalido(
+            "A parada ${p.nome(i)} está travada como última e também na posição ${p.posicoes[i]}, mas a última é a $n. Solte uma das travas.",
+        )
     }
 
     fun validar(p: Problema) {
@@ -84,7 +125,10 @@ object Otimizador {
      * três grupos de 3, 3 e 2 pessoas somam 8, mas não cabem em 2 carros de 4, porque quem desce junto vai junto.
      * Conta também as paradas que não podem dividir o carro (travadas em carros diferentes ou como última).
      */
-    fun carrosMinimos(pessoas: IntArray, lotacao: Int, travas: IntArray = IntArray(pessoas.size), ultimas: BooleanArray = BooleanArray(pessoas.size)): Int {
+    fun carrosMinimos(
+        pessoas: IntArray, lotacao: Int, travas: IntArray = IntArray(pessoas.size), ultimas: BooleanArray = BooleanArray(pessoas.size),
+        posicoes: IntArray = IntArray(pessoas.size),
+    ): Int {
         val n = pessoas.size
         if (n == 0) return 1
         val base = ((pessoas.sum() + lotacao - 1) / lotacao).coerceIn(1, n)
@@ -92,68 +136,97 @@ object Otimizador {
         // o número do carro travado não importa aqui, só quem fica com quem
         val rotulos = travas.filter { it > 0 }.distinct().sorted()
         val t = IntArray(n) { if (travas[it] > 0) rotulos.indexOf(travas[it]) + 1 else 0 }
-        for (k in base..n) if (acharDivisao(pessoas, k, lotacao, t, ultimas) != null) return k
+        for (k in base..n) if (acharDivisao(pessoas, k, lotacao, t, ultimas, posicoes) != null) return k
         return base
     }
 
-    /** Uma divisão válida qualquer (o carro 0..k-1 de cada parada), sem olhar distâncias; null se não achar. */
-    internal fun acharDivisao(pessoas: IntArray, carros: Int, lotacao: Int, travas: IntArray, ultimas: BooleanArray): IntArray? {
-        val n = pessoas.size
-        if (n < carros || travas.any { it > carros }) return null
-        val carro = IntArray(n) { travas[it] - 1 }
-        val carga = IntArray(carros); val temUltima = BooleanArray(carros)
-        for (i in 0 until n) if (carro[i] >= 0) {
-            carga[carro[i]] += pessoas[i]
-            if (ultimas[i]) { if (temUltima[carro[i]]) return null; temUltima[carro[i]] = true }
+    /** O que um carro já tem, durante a procura de uma divisão. */
+    private class Carga {
+        var pessoas = 0; var paradas = 0
+        var ultima = false; var posUltima = 0
+        /** Posições já ocupadas por trava (bit k = posição k). */
+        var posicoes = 0L
+
+        /** Quantas paradas o carro precisa ter para as travas dele valerem; -1 se elas se contradizem. */
+        fun minimo(): Int {
+            val maior = if (posicoes == 0L) 0 else 63 - java.lang.Long.numberOfLeadingZeros(posicoes)
+            if (!ultima) return maxOf(1, maior)
+            if (posUltima == 0) return maior + 1
+            return if (maior > posUltima || paradas > posUltima) -1 else posUltima
         }
-        if (carga.any { it > lotacao }) return null
-        // os grupos maiores primeiro: as tentativas que não dão certo aparecem cedo
-        val soltas = (0 until n).filter { carro[it] < 0 }.sortedWith(compareByDescending<Int> { pessoas[it] }.thenByDescending { ultimas[it] })
+        fun chave() = listOf(pessoas, paradas, ultima, posUltima, posicoes)
+    }
+
+    /**
+     * Uma divisão válida qualquer (o carro 0..k-1 de cada parada), sem olhar distâncias; null se não achar. Cada carro
+     * fica com pelo menos uma parada e com quantas as travas de posição e de última dele pedirem.
+     */
+    internal fun acharDivisao(
+        pessoas: IntArray, carros: Int, lotacao: Int, travas: IntArray, ultimas: BooleanArray, posicoes: IntArray = IntArray(pessoas.size),
+    ): IntArray? {
+        val n = pessoas.size
+        if (n < carros || travas.any { it > carros } || ultimas.count { it } > carros) return null
+        if (posicoes.any { it > n } || posicoes.filter { it > 0 }.groupBy { it }.any { it.value.size > carros }) return null
+        val carro = IntArray(n) { -1 }
+        val cargas = Array(carros) { Carga() }
+        fun cabe(i: Int, c: Carga) = c.pessoas + pessoas[i] <= lotacao && !(ultimas[i] && c.ultima) &&
+            (posicoes[i] == 0 || c.posicoes and (1L shl posicoes[i]) == 0L)
+        fun por(i: Int, c: Int) {
+            val g = cargas[c]; carro[i] = c
+            g.pessoas += pessoas[i]; g.paradas++
+            if (ultimas[i]) { g.ultima = true; g.posUltima = posicoes[i] }
+            if (posicoes[i] > 0) g.posicoes = g.posicoes or (1L shl posicoes[i])
+        }
+        fun tirar(i: Int) {
+            val g = cargas[carro[i]]; carro[i] = -1
+            g.pessoas -= pessoas[i]; g.paradas--
+            if (ultimas[i]) { g.ultima = false; g.posUltima = 0 }
+            if (posicoes[i] > 0) g.posicoes = g.posicoes and (1L shl posicoes[i]).inv()
+        }
+        /** Ainda dá para completar todos os carros com as [restam] paradas que faltam colocar? */
+        fun possivel(restam: Int): Boolean {
+            var faltam = 0
+            for (g in cargas) {
+                val m = g.minimo()
+                if (m < 0) return false
+                val f = m - g.paradas
+                if (f > 0) { if (f > lotacao - g.pessoas) return false; faltam += f }
+            }
+            return faltam <= restam
+        }
+        for (i in 0 until n) if (travas[i] > 0) { if (!cabe(i, cargas[travas[i] - 1])) return null; por(i, travas[i] - 1) }
+        // os grupos maiores e as paradas com trava primeiro: as tentativas que não dão certo aparecem cedo
+        val soltas = (0 until n).filter { carro[it] < 0 }
+            .sortedWith(compareByDescending<Int> { pessoas[it] }.thenByDescending { posicoes[it] }.thenByDescending { ultimas[it] })
+        if (!possivel(soltas.size)) return null
         var passos = 0
         fun colocar(k: Int): Boolean {
             if (k == soltas.size) return true
             if (++passos > 100_000) return false
             val i = soltas[k]
-            val vistos = HashSet<Int>()
+            val vistos = HashSet<Any>()
             for (c in 0 until carros) {
-                if (carga[c] + pessoas[i] > lotacao || (ultimas[i] && temUltima[c])) continue
-                if (!vistos.add(carga[c] * 2 + if (temUltima[c]) 1 else 0)) continue // carro igual a um já tentado
-                carga[c] += pessoas[i]; if (ultimas[i]) temUltima[c] = true; carro[i] = c
-                if (colocar(k + 1)) return true
-                carga[c] -= pessoas[i]; if (ultimas[i]) temUltima[c] = false; carro[i] = -1
+                if (!cabe(i, cargas[c]) || !vistos.add(cargas[c].chave())) continue // não cabe, ou carro igual a um já tentado
+                por(i, c)
+                if (possivel(soltas.size - k - 1) && colocar(k + 1)) return true
+                tirar(i)
             }
             return false
         }
-        if (!colocar(0)) return null
-        // cada carro com pelo menos uma parada
-        for (c in 0 until carros) if (carro.none { it == c }) {
-            val i = soltas.firstOrNull { s -> carro.count { it == carro[s] } > 1 } ?: return null
-            carro[i] = c
-        }
-        return carro
+        return if (colocar(0)) carro else null
     }
 
     fun resolver(p: Problema, semente: Long = 1): Resultado {
         validar(p)
-        if (p.destino) {
-            // Mesmo destino = mesma partida com a direção invertida: na matriz transposta, o caminho
-            // 0 → a → b → c custa d[a][0] + d[b][a] + d[c][b], que é o trajeto real c → b → a → destino.
-            val dt = Array(p.n + 1) { i -> DoubleArray(p.n + 1) { j -> p.d[j][i] } }
-            val inv = Problema(dt, p.pessoas, p.carros, p.lotacao, p.travas)
-            val r = if (p.n <= LIMITE_EXATO) Resultado(exato(inv), true) else Resultado(aproximado(inv, semente), false)
-            return Resultado(r.solucoes.map { s -> s.copy(rotas = s.rotas.map { it.copy(paradas = it.paradas.reversed()) }) }, r.exato)
-        }
         return if (p.n <= LIMITE_EXATO) Resultado(exato(p), true) else Resultado(aproximado(p, semente), false)
     }
 
-    /** Distância de um carro, na direção do problema (saindo do ponto 0 ou chegando nele). */
-    fun custo(p: Problema, ordem: List<Int>): Double = if (p.destino) custoRotaDestino(p.d, ordem) else custoRota(p.d, ordem)
-
-    fun custoRotaDestino(d: Array<DoubleArray>, ordem: List<Int>): Double {
+    /** Distância de um carro com as paradas nesta ordem, do começo ao fim (com a volta, se houver). */
+    fun custo(p: Problema, ordem: List<Int>): Double {
         if (ordem.isEmpty()) return 0.0
-        var c = 0.0
-        for (i in 0 until ordem.size - 1) c += d[ordem[i] + 1][ordem[i + 1] + 1]
-        return c + d[ordem.last() + 1][0]
+        var c = p.custoInicio(ordem.first())
+        for (i in 0 until ordem.size - 1) c += p.d[ordem[i] + 1][ordem[i + 1] + 1]
+        return c + p.custoFim(ordem.last())
     }
 
     // ---------------- Exato ----------------
@@ -162,8 +235,8 @@ object Otimizador {
     fun exato(p: Problema): List<Solucao> {
         val n = p.n
         val total = 1 shl n
-        // Held-Karp com as 3 melhores: hk[(mask*n + j)*3 + r] = custo do r-ésimo melhor caminho que sai da
-        // partida, visita mask e termina em j.
+        // Held-Karp com as 3 melhores: hk[(mask*n + j)*3 + r] = custo do r-ésimo melhor caminho que começa o
+        // carro, visita mask e termina em j. O número de paradas de mask é a posição de j.
         val pessoasMask = IntArray(total)
         for (mask in 1 until total) { val low = Integer.numberOfTrailingZeros(mask); pessoasMask[mask] = pessoasMask[mask and (mask - 1)] + p.pessoas[low] }
         val hk = FloatArray(total * n * 3) { INF }
@@ -171,7 +244,9 @@ object Otimizador {
         val hkPrevR = ByteArray(total * n * 3)
         var ultimaMask = 0
         for (i in 0 until n) if (p.ultimas[i]) ultimaMask = ultimaMask or (1 shl i)
-        for (j in 0 until n) { val e = ((1 shl j) * n + j) * 3; hk[e] = p.d[0][j + 1].toFloat(); hkPrevJ[e] = -1 }
+        for (j in 0 until n) { val e = ((1 shl j) * n + j) * 3; hkPrevJ[e] = -1
+            if (p.posicoes[j] <= 1) hk[e] = p.custoInicio(j).toFloat()
+        }
         for (mask in 1 until total) {
             if (pessoasMask[mask] >= p.lotacao) continue // carro cheio: ninguém mais entra
             for (j in 0 until n) {
@@ -181,6 +256,7 @@ object Otimizador {
                 if (hk[base] == INF) continue
                 for (k in 0 until n) {
                     if (mask and (1 shl k) != 0) continue
+                    if (p.posicoes[k] != 0 && p.posicoes[k] != Integer.bitCount(mask) + 1) continue // travada em outra posição
                     val nm = mask or (1 shl k)
                     if (pessoasMask[nm] > p.lotacao) continue // não cabe num carro: esse grupo nunca é usado
                     val dest = (nm * n + k) * 3
@@ -205,8 +281,9 @@ object Otimizador {
             for (j in 0 until n) {
                 if (mask and (1 shl j) == 0) continue
                 if (u != 0 && u != (1 shl j)) continue // com uma "última" no grupo, o caminho termina nela
+                val fim = p.custoFim(j).toFloat()
                 for (r in 0 until 3) {
-                    val v = hk[(mask * n + j) * 3 + r]
+                    val v = hk[(mask * n + j) * 3 + r] + fim
                     if (v == INF || v >= pc[b + 2]) break
                     inserir3(pc, pcJ, pcR, b, v, j, r)
                 }
@@ -334,14 +411,8 @@ object Otimizador {
         val livres = (1..p.carros).filter { it !in usados }.iterator()
         val ordemLivres = grupos.indices.filter { numero[it] == 0 }.sortedBy { grupos[it].first() }
         for (i in ordemLivres) numero[i] = livres.next()
-        val rotas = grupos.indices.map { RotaCarro(numero[it], grupos[it], custoRota(p.d, grupos[it])) }.sortedBy { it.carro }
+        val rotas = grupos.indices.map { RotaCarro(numero[it], grupos[it], custo(p, grupos[it])) }.sortedBy { it.carro }
         return Solucao(rotas, rotas.sumOf { it.metros })
-    }
-
-    fun custoRota(d: Array<DoubleArray>, ordem: List<Int>): Double {
-        var c = 0.0; var ant = 0
-        for (s in ordem) { c += d[ant][s + 1]; ant = s + 1 }
-        return c
     }
 
     // ---------------- Aproximado (acima de 15 paradas) ----------------
@@ -351,16 +422,21 @@ object Otimizador {
      * trocas dentro do carro e entre carros; depois mexe um pouco na melhor e melhora de novo, várias vezes. Fica com
      * as 3 melhores soluções diferentes. O número de voltas é fixo: a mesma lista dá sempre o mesmo resultado.
      */
-    fun aproximado(p: Problema, semente: Long = 1, partidas: Int = 8, voltas: Int = 900 / maxOf(p.n, 15)): List<Solucao> {
+    fun aproximado(
+        p: Problema, semente: Long = 1,
+        // com posições travadas cada tentativa custa bem mais: menos partidas, com o mesmo resultado nos testes
+        partidas: Int = if (p.temPosicoes) 3 else 8, voltas: Int = (if (p.temPosicoes) 450 else 900) / maxOf(p.n, 15),
+    ): List<Solucao> {
         val rnd = Random(semente)
-        val busca = BuscaLocal(p)
+        val busca: Busca = if (p.temPosicoes) BuscaComPosicoes(p) else BuscaLocal(p)
         val vistas = HashMap<String, Solucao>()
         fun guardar(rotas: List<List<Int>>) {
             val chave = rotas.map { it.joinToString(",") }.sorted().joinToString("|")
             if (chave !in vistas) vistas[chave] = montar(p, rotas.map { it.toList() })
         }
         for (t in 0 until partidas) {
-            var atual = construir(p, rnd, aleatorio = t > 0) ?: deDivisao(p) ?: break
+            var atual = (if (p.temPosicoes) null else construir(p, rnd, aleatorio = t > 0)) ?: deDivisao(p) ?: break
+            if (p.temPosicoes) { atual = busca.arrumar(atual) ?: break; repeat(t) { busca.perturbar(atual, rnd) } }
             busca.melhorar(atual); guardar(atual)
             var custo = busca.custo(atual)
             repeat(voltas) {
@@ -377,7 +453,7 @@ object Otimizador {
 
     /** Quando a construção gulosa se enrola (carros quase cheios), parte de uma divisão que com certeza cabe. */
     private fun deDivisao(p: Problema): List<MutableList<Int>>? {
-        val carro = acharDivisao(p.pessoas, p.carros, p.lotacao, p.travas, p.ultimas) ?: return null
+        val carro = acharDivisao(p.pessoas, p.carros, p.lotacao, p.travas, p.ultimas, p.posicoes) ?: return null
         return List(p.carros) { c -> (0 until p.n).filter { carro[it] == c }.sortedBy { p.ultimas[it] }.toMutableList() }
     }
 
@@ -406,7 +482,7 @@ object Otimizador {
             while (restantes > vaziosDepois) {
                 val ultimo = rotas[c].lastOrNull()?.let { it + 1 } ?: 0
                 val cands = (0 until n).filter { livre[it] && carga[c] + p.pessoas[it] <= p.lotacao }
-                    .sortedBy { p.d[ultimo][it + 1] }
+                    .sortedBy { if (p.destino) p.d[it + 1][ultimo] else p.d[ultimo][it + 1] }
                 if (cands.isEmpty()) break
                 // no último carro, todos os que sobraram
                 val escolha = if (aleatorio && cands.size > 1 && rnd.nextInt(3) == 0) cands[1] else cands[0]
@@ -424,24 +500,36 @@ object Otimizador {
         }
         for (c in 0 until k) if (fim[c] >= 0) rotas[c].add(fim[c])
         if (rotas.any { it.isEmpty() }) return null
+        if (p.destino) rotas.forEach { it.reverse() } // montado do destino para trás
         return rotas
     }
+}
+
+/** O que a aproximação precisa de uma busca local; as rotas são mudadas no lugar e continuam válidas. */
+internal interface Busca {
+    fun custo(rotas: List<List<Int>>): Double
+    fun melhorar(rotas: List<MutableList<Int>>)
+    fun perturbar(rotas: List<MutableList<Int>>, rnd: Random)
+    /** Põe cada parada com trava no lugar dela; null se algum carro não comporta as suas travas. */
+    fun arrumar(rotas: List<MutableList<Int>>): List<MutableList<Int>>? = rotas
 }
 
 /**
  * Busca local da aproximação. Cada troca é avaliada só pelas ligações que mudam (a matriz é assimétrica, então o
  * sentido conta). Regras: lotação, travas de carro, "última" no fim e nenhum carro vazio.
  */
-private class BuscaLocal(private val p: Problema) {
+private class BuscaLocal(private val p: Problema) : Busca {
     private val n = p.n
     private val fim = n + 1
 
-    /** custo[a][b] com 0 = ponto fixo, i + 1 = parada i e n + 1 = fim do caminho (custo zero). */
+    /** custo[a][b] com 0 = ponto fixo, i + 1 = parada i e n + 1 = fim do caminho (a volta ou o destino, se houver). */
     private val e = Array(n + 2) { a ->
         DoubleArray(n + 2) { b ->
             when {
-                a == fim || b == fim -> 0.0
+                a == fim -> 0.0
+                b == fim -> if (a == 0) 0.0 else p.custoFim(a - 1)
                 a > 0 && p.ultimas[a - 1] -> PROIBIDO // a "última" não segue para outra parada
+                a == 0 && b > 0 -> p.custoInicio(b - 1)
                 else -> p.d[a][b]
             }
         }
@@ -449,10 +537,10 @@ private class BuscaLocal(private val p: Problema) {
 
     private fun no(r: List<Int>, i: Int) = if (i < 0) 0 else if (i >= r.size) fim else r[i] + 1
     private fun carga(r: List<Int>) = r.sumOf { p.pessoas[it] }
-    fun custo(rotas: List<List<Int>>) = rotas.sumOf { r -> (0..r.size).sumOf { e[no(r, it - 1)][no(r, it)] } }
+    override fun custo(rotas: List<List<Int>>) = rotas.sumOf { r -> (0..r.size).sumOf { e[no(r, it - 1)][no(r, it)] } }
 
     /** Aplica a melhor troca de cada tipo até nenhuma ajudar. */
-    fun melhorar(rotas: List<MutableList<Int>>) {
+    override fun melhorar(rotas: List<MutableList<Int>>) {
         var voltas = 0
         do {
             var mudou = false
@@ -566,7 +654,7 @@ private class BuscaLocal(private val p: Problema) {
     }
 
     /** Algumas mudanças ao acaso (sempre válidas), para sair de um ponto em que nenhuma troca simples ajuda. */
-    fun perturbar(rotas: List<MutableList<Int>>, rnd: Random) {
+    override fun perturbar(rotas: List<MutableList<Int>>, rnd: Random) {
         repeat(2 + rnd.nextInt(3)) {
             val a = rnd.nextInt(rotas.size); val b = rnd.nextInt(rotas.size)
             val ra = rotas[a]; val rb = rotas[b]
