@@ -1,6 +1,5 @@
 package io.github.andrexagris.rotas.nucleo
 
-import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -148,44 +147,63 @@ class Cidade(
     fun salvar(arquivo: File) {
         val tmp = File(arquivo.path + ".tmp")
         tmp.outputStream().use { salvar(it) }
-        if (arquivo.exists()) arquivo.delete()
+        // renomear por cima troca o arquivo de uma vez: nunca fica sem nenhum dos dois
         if (!tmp.renameTo(arquivo)) throw java.io.IOException("Não foi possível gravar ${arquivo.name}")
     }
 
+    /**
+     * Versão 2: inteiros em tamanho variável, coordenadas em decímetros guardadas como diferença para a anterior e as
+     * pontas dos segmentos aproveitadas dos nós. Fica com cerca de metade do tamanho da versão 1, que continua sendo lida.
+     */
     fun salvar(saida: OutputStream) {
-        DataOutputStream(BufferedOutputStream(GZIPOutputStream(saida, 1 shl 16), 1 shl 16)).use { o ->
+        DataOutputStream(BufferedOutputStream(object : GZIPOutputStream(saida, 1 shl 16) { init { def.setLevel(9) } }, 1 shl 16)).use { o ->
             o.writeInt(MAGICO); o.writeInt(VERSAO_ARQUIVO)
             o.writeUTF(nome)
             o.writeDouble(projecao.lat0); o.writeDouble(projecao.lon0)
             o.writeFloat(centroX); o.writeFloat(centroY)
             o.escreverStrings(nomes); o.escreverStrings(bairros)
-            o.escreverFloats(noX); o.escreverFloats(noY)
-            o.escreverInts(segA); o.escreverInts(segB); o.escreverFloats(segComp)
-            o.writeInt(segMaoUnica.size); segMaoUnica.forEach { o.writeBoolean(it) }
-            o.writeInt(segClasse.size); o.write(segClasse)
-            o.escreverInts(segNome); o.escreverInts(segBairro); o.escreverInts(segRua)
-            o.writeInt(segConectado.size); segConectado.forEach { o.writeBoolean(it) }
-            o.escreverInts(geoInicio); o.escreverFloats(geoX); o.escreverFloats(geoY)
-            o.escreverInts(ruaNome); o.escreverInts(ruaEndInicio)
-            o.escreverInts(endNumero); o.escreverStrings(endTexto); o.escreverFloats(endX); o.escreverFloats(endY)
+            o.diferencas(noX.size) { dm(noX[it]) }; o.diferencas(noY.size) { dm(noY[it]) }
+            val m = totalSegmentos
+            o.diferencas(m) { segA[it] }
+            for (s in 0 until m) o.comSinal(segB[s] - segA[s])
+            for (s in 0 until m) o.semSinal(dm(segComp[s]))
+            for (s in 0 until m) o.writeByte((if (segMaoUnica[s]) 1 else 0) or (if (segConectado[s]) 2 else 0) or (segClasse[s].toInt() shl 2))
+            o.diferencas(m) { segNome[it] }; o.diferencas(m) { segBairro[it] }; o.diferencas(m) { segRua[it] }
+            // geometria: só os pontos do meio; as pontas são os nós A e B
+            for (s in 0 until m) o.semSinal(geoInicio[s + 1] - geoInicio[s] - 2)
+            for (eixo in 0..1) {
+                val g = if (eixo == 0) geoX else geoY; val no = if (eixo == 0) noX else noY
+                for (s in 0 until m) {
+                    var ant = dm(no[segA[s]])
+                    for (k in geoInicio[s] + 1 until geoInicio[s + 1] - 1) { val v = dm(g[k]); o.comSinal(v - ant); ant = v }
+                }
+            }
+            o.diferencas(ruaNome.size) { ruaNome[it] }
+            for (r in 0 until totalRuas) o.semSinal(ruaEndInicio[r + 1] - ruaEndInicio[r])
+            o.diferencas(endNumero.size) { endNumero[it] }
+            // o texto quase sempre é o próprio número: guarda só os diferentes ("123A")
+            for (i in endTexto.indices) o.writeUTF(if (endTexto[i] == endNumero[i].toString()) "" else endTexto[i])
+            o.diferencas(endX.size) { dm(endX[it]) }; o.diferencas(endY.size) { dm(endY[it]) }
         }
     }
 
     companion object {
         private const val MAGICO = 0x524F5441 // "ROTA"
-        const val VERSAO_ARQUIVO = 1
+        const val VERSAO_ARQUIVO = 2
 
         fun carregar(arquivo: File): Cidade = arquivo.inputStream().use { carregar(it) }
 
         fun carregar(entrada: InputStream): Cidade {
-            DataInputStream(BufferedInputStream(GZIPInputStream(entrada, 1 shl 16), 1 shl 16)).use { i ->
+            // descompacta tudo de uma vez: ler byte a byte da memória é bem mais rápido
+            DataInputStream(Bytes(GZIPInputStream(entrada, 1 shl 16).use { it.readBytes() })).use { i ->
                 if (i.readInt() != MAGICO) throw java.io.IOException("Arquivo de cidade inválido")
                 val v = i.readInt()
-                if (v != VERSAO_ARQUIVO) throw java.io.IOException("Arquivo de cidade de outra versão ($v): prepare a cidade de novo")
+                if (v != 1 && v != VERSAO_ARQUIVO) throw java.io.IOException("Arquivo de cidade de outra versão ($v): prepare a cidade de novo")
                 val nome = i.readUTF()
                 val proj = Projecao(i.readDouble(), i.readDouble())
                 val cx = i.readFloat(); val cy = i.readFloat()
                 val nomes = i.lerStrings(); val bairros = i.lerStrings()
+                if (v == 2) return i.lerVersao2(nome, proj, cx, cy, nomes, bairros)
                 val noX = i.lerFloats(); val noY = i.lerFloats()
                 val segA = i.lerInts(); val segB = i.lerInts(); val segComp = i.lerFloats()
                 val mao = BooleanArray(i.readInt()) { i.readBoolean() }
@@ -202,8 +220,74 @@ class Cidade(
             }
         }
 
-        private fun DataOutputStream.escreverInts(a: IntArray) { writeInt(a.size); a.forEach { writeInt(it) } }
-        private fun DataOutputStream.escreverFloats(a: FloatArray) { writeInt(a.size); a.forEach { writeFloat(it) } }
+        /** Como o ByteArrayInputStream, mas sem a sincronização em cada leitura. */
+        private class Bytes(private val a: ByteArray) : InputStream() {
+            private var p = 0
+            override fun read(): Int = if (p < a.size) a[p++].toInt() and 0xFF else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len == 0) return 0
+                val n = minOf(len, a.size - p)
+                if (n <= 0) return -1
+                a.copyInto(b, off, p, p + n); p += n
+                return n
+            }
+        }
+
+        private fun DataInputStream.lerVersao2(nome: String, proj: Projecao, cx: Float, cy: Float, nomes: Array<String>, bairros: Array<String>): Cidade {
+            val noX = lerMetros(); val noY = lerMetros()
+            val segA = lerDiferencas(); val m = segA.size
+            val segB = IntArray(m) { segA[it] + lerComSinal() }
+            val segComp = FloatArray(m) { lerSemSinal() / 10f }
+            val mao = BooleanArray(m); val conectado = BooleanArray(m); val classe = ByteArray(m)
+            for (s in 0 until m) { val b = readUnsignedByte(); mao[s] = b and 1 != 0; conectado[s] = b and 2 != 0; classe[s] = (b shr 2).toByte() }
+            val segNome = lerDiferencas(); val segBairro = lerDiferencas(); val segRua = lerDiferencas()
+            val geoInicio = IntArray(m + 1)
+            for (s in 0 until m) geoInicio[s + 1] = geoInicio[s] + lerSemSinal() + 2
+            val geo = Array(2) { eixo ->
+                val no = if (eixo == 0) noX else noY
+                val g = FloatArray(geoInicio[m])
+                for (s in 0 until m) {
+                    g[geoInicio[s]] = no[segA[s]]; g[geoInicio[s + 1] - 1] = no[segB[s]]
+                    var ant = dm(no[segA[s]])
+                    for (k in geoInicio[s] + 1 until geoInicio[s + 1] - 1) { ant += lerComSinal(); g[k] = ant / 10f }
+                }
+                g
+            }
+            val ruaNome = lerDiferencas()
+            val ruaEndInicio = IntArray(ruaNome.size + 1)
+            for (r in ruaNome.indices) ruaEndInicio[r + 1] = ruaEndInicio[r] + lerSemSinal()
+            val endNumero = lerDiferencas()
+            val endTexto = Array(endNumero.size) { i -> readUTF().ifEmpty { endNumero[i].toString() } }
+            val endX = lerMetros(); val endY = lerMetros()
+            return Cidade(
+                nome, proj, noX, noY, segA, segB, segComp, mao, classe, segNome, segBairro, segRua, conectado,
+                geoInicio, geo[0], geo[1], nomes, bairros, ruaNome, ruaEndInicio, endNumero, endTexto, endX, endY, cx, cy,
+            )
+        }
+
+        /** Metros em decímetros inteiros: 5 cm de erro no máximo, bem menos que a precisão do mapa. */
+        private fun dm(v: Float) = Math.round(v * 10)
+
+        private fun DataOutputStream.semSinal(v: Int) {
+            var x = v
+            while (x and 0x7F.inv() != 0) { writeByte((x and 0x7F) or 0x80); x = x ushr 7 }
+            writeByte(x)
+        }
+        private fun DataOutputStream.comSinal(v: Int) = semSinal((v shl 1) xor (v shr 31))
+        /** Tamanho e valores, cada um como diferença para o anterior. */
+        private inline fun DataOutputStream.diferencas(n: Int, valor: (Int) -> Int) {
+            semSinal(n)
+            var ant = 0
+            for (i in 0 until n) { val v = valor(i); comSinal(v - ant); ant = v }
+        }
+        private fun DataInputStream.lerSemSinal(): Int {
+            var v = 0; var desl = 0
+            while (true) { val b = readUnsignedByte(); v = v or ((b and 0x7F) shl desl); if (b and 0x80 == 0) return v; desl += 7 }
+        }
+        private fun DataInputStream.lerComSinal() = lerSemSinal().let { (it ushr 1) xor -(it and 1) }
+        private fun DataInputStream.lerDiferencas(): IntArray { var ant = 0; return IntArray(lerSemSinal()) { ant += lerComSinal(); ant } }
+        private fun DataInputStream.lerMetros(): FloatArray { var ant = 0; return FloatArray(lerSemSinal()) { ant += lerComSinal(); ant / 10f } }
+
         private fun DataOutputStream.escreverStrings(a: Array<String>) { writeInt(a.size); a.forEach { writeUTF(it) } }
         private fun DataInputStream.lerInts() = IntArray(readInt()) { readInt() }
         private fun DataInputStream.lerFloats() = FloatArray(readInt()) { readFloat() }

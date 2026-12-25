@@ -104,14 +104,47 @@ class PreparacaoTest {
     fun arquivoIdaEVolta() {
         val c = Grade4.montar().preparar()
         val bytes = ByteArrayOutputStream().also { c.salvar(it) }.toByteArray()
-        val d = Cidade.carregar(ByteArrayInputStream(bytes))
-        assertEquals(c.totalNos, d.totalNos)
-        assertTrue(c.segComp.contentEquals(d.segComp))
-        assertTrue(c.geoX.contentEquals(d.geoX))
-        assertTrue(c.segConectado.contentEquals(d.segConectado))
-        assertEquals(c.nomes.toList(), d.nomes.toList())
+        conferirIgual(c, Cidade.carregar(ByteArrayInputStream(bytes)))
+    }
+
+    private fun conferirIgual(c: Cidade, d: Cidade) {
+        fun perto(o: String, a: FloatArray, b: FloatArray) {
+            assertEquals(o, a.size, b.size)
+            for (i in a.indices) assertEquals("$o[$i]", a[i], b[i], 0.06f)
+        }
+        assertEquals(c.nome, d.nome)
+        assertEquals(c.centroX, d.centroX); assertEquals(c.centroY, d.centroY)
+        perto("noX", c.noX, d.noX); perto("noY", c.noY, d.noY); perto("segComp", c.segComp, d.segComp)
+        perto("geoX", c.geoX, d.geoX); perto("geoY", c.geoY, d.geoY); perto("endX", c.endX, d.endX); perto("endY", c.endY, d.endY)
+        for ((a, b) in listOf(c.segA to d.segA, c.segB to d.segB, c.segNome to d.segNome, c.segBairro to d.segBairro, c.segRua to d.segRua,
+            c.geoInicio to d.geoInicio, c.ruaNome to d.ruaNome, c.ruaEndInicio to d.ruaEndInicio, c.endNumero to d.endNumero, c.arcDestino to d.arcDestino)) {
+            assertEquals(a.toList(), b.toList())
+        }
+        assertEquals(c.segClasse.toList(), d.segClasse.toList())
+        assertEquals(c.segConectado.toList(), d.segConectado.toList()); assertEquals(c.segMaoUnica.toList(), d.segMaoUnica.toList())
+        assertEquals(c.nomes.toList(), d.nomes.toList()); assertEquals(c.bairros.toList(), d.bairros.toList())
         assertEquals(c.endTexto.toList(), d.endTexto.toList())
-        assertTrue(c.arcDestino.contentEquals(d.arcDestino))
+    }
+
+    /** As cidades preparadas nas versões 0.1 e 0.2 do app continuam abrindo. */
+    @Test
+    fun leArquivoDaVersao1() {
+        val c = Grade4.montar().apply { endereco(Grade4.lat(-8.0), Grade4.lon(120.0), "Rua H0", "131A") }.preparar()
+        val saida = ByteArrayOutputStream()
+        java.io.DataOutputStream(java.util.zip.GZIPOutputStream(saida)).use { o ->
+            fun ints(a: IntArray) { o.writeInt(a.size); a.forEach(o::writeInt) }
+            fun floats(a: FloatArray) { o.writeInt(a.size); a.forEach(o::writeFloat) }
+            fun textos(a: Array<String>) { o.writeInt(a.size); a.forEach(o::writeUTF) }
+            fun logicos(a: BooleanArray) { o.writeInt(a.size); a.forEach(o::writeBoolean) }
+            o.writeInt(0x524F5441); o.writeInt(1); o.writeUTF(c.nome)
+            o.writeDouble(c.projecao.lat0); o.writeDouble(c.projecao.lon0); o.writeFloat(c.centroX); o.writeFloat(c.centroY)
+            textos(c.nomes); textos(c.bairros); floats(c.noX); floats(c.noY); ints(c.segA); ints(c.segB); floats(c.segComp)
+            logicos(c.segMaoUnica); o.writeInt(c.segClasse.size); o.write(c.segClasse)
+            ints(c.segNome); ints(c.segBairro); ints(c.segRua); logicos(c.segConectado)
+            ints(c.geoInicio); floats(c.geoX); floats(c.geoY); ints(c.ruaNome); ints(c.ruaEndInicio)
+            ints(c.endNumero); textos(c.endTexto); floats(c.endX); floats(c.endY)
+        }
+        conferirIgual(c, Cidade.carregar(ByteArrayInputStream(saida.toByteArray())))
     }
 
     @Test

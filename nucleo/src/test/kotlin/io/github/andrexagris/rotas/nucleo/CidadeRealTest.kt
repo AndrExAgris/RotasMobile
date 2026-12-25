@@ -35,6 +35,9 @@ class CidadeRealTest {
         t0 = System.nanoTime()
         val c = Cidade.carregar(arquivo)
         val carregar = (System.nanoTime() - t0) / 1e6
+        val aquecido = (1..6).minOf { val t = System.nanoTime(); Cidade.carregar(arquivo); (System.nanoTime() - t) / 1e6 }
+        val indice = (1..4).minOf { val t = System.nanoTime(); BuscaEndereco(c); (System.nanoTime() - t) / 1e6 }
+        println("Carregar aquecido: ${"%.0f".format(aquecido)} ms | índice da busca: ${"%.0f".format(indice)} ms")
 
         val conectados = c.segConectado.count { it }
         println("Download bruto: ${"%.1f".format(json.length() / 1e6)} MB")
@@ -80,6 +83,11 @@ class CidadeRealTest {
         // a primeira rodada aquece a JVM; as metas valem para as seguintes
         assertTrue("cálculo de 10 paradas lento: $tempos", tempos.drop(1).all { it < 1000 })
         assertTrue("preparação lenta: $prep ms", prep < 120_000)
+        // gravar em decímetros não muda as distâncias
+        val alvos = IntArray(20) { rnd.nextInt(c.endNumero.size) }
+        fun matriz(x: Cidade) = Distancias(x).matriz(alvos.map { Encaixador.encaixar(x, x.endX[it], x.endY[it])!! })
+        val antes = matriz(cidade); val depois = matriz(c)
+        for (i in alvos.indices) for (j in alvos.indices) org.junit.Assert.assertEquals(antes.d[i][j], depois.d[i][j], 10.0)
         System.getProperty("rotas.saida")?.let { arquivo.copyTo(File(it), overwrite = true) }
         arquivo.delete()
     }
