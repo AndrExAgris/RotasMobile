@@ -28,6 +28,25 @@ object Texto {
         return base.split(naoAlfanumerico).filter { it.isNotEmpty() }.map { abreviacoes[it] ?: it }
     }
 
+    /**
+     * Erros de digitação (letra trocada, a mais, a menos ou fora de ordem) entre [digitado] e o começo de [palavra]
+     * que mais se parece com ele. Assim "bohem" acha "Boehm", mesmo antes de terminar de digitar.
+     */
+    fun errosAteComeco(digitado: String, palavra: String): Int {
+        val m = palavra.length
+        var antes2 = IntArray(m + 1); var antes = IntArray(m + 1) { it }; var atual = IntArray(m + 1)
+        for (i in 1..digitado.length) {
+            atual[0] = i
+            for (j in 1..m) {
+                var v = minOf(antes[j] + 1, atual[j - 1] + 1, antes[j - 1] + if (digitado[i - 1] == palavra[j - 1]) 0 else 1)
+                if (i > 1 && j > 1 && digitado[i - 1] == palavra[j - 2] && digitado[i - 2] == palavra[j - 1]) v = minOf(v, antes2[j - 2] + 1)
+                atual[j] = v
+            }
+            val t = antes2; antes2 = antes; antes = atual; atual = t
+        }
+        return antes.min()
+    }
+
     /** Primeiro número inteiro do texto ("123A" → 123, "10-20" → 10), ou null. */
     fun numeroCasa(s: String?): Int? {
         if (s == null) return null

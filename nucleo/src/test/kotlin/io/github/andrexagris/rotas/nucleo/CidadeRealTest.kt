@@ -47,11 +47,11 @@ class CidadeRealTest {
 
         // busca de endereço
         val busca = BuscaEndereco(c)
-        for (q in listOf("xv de novembro", "av getulio vargas", "dona francisca", "rua blumenau")) {
+        for (q in listOf("xv de novembro", "av getulio vargas", "dona francisca", "rua blumenau", "blumenau", "quinze de novembro 500", "otto bohem 48", "rua iririu 1250", "max colin america", "sao paulo floresta 1777")) {
             t0 = System.nanoTime()
-            val r = busca.buscarRuas(q)
+            val achado = busca.buscar(q); val r = achado.ruas
             val ms = (System.nanoTime() - t0) / 1e6
-            println("Busca \"$q\": ${r.size} ruas em ${"%.0f".format(ms)} ms; primeira: ${r.firstOrNull()?.descricao}")
+            println("Busca \"$q\": ${r.size} ruas em ${"%.0f".format(ms)} ms; número ${achado.numero}; primeiras: ${r.take(3).joinToString(" / ") { it.descricao }}")
             r.firstOrNull()?.let { println("   nº 500: ${busca.localizar(it.rua, 500).let { e -> "${e.texto} (${e.precisao})" }}") }
         }
         val semBairro = c.segBairro.count { it < 0 }

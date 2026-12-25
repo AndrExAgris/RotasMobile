@@ -7,6 +7,9 @@ data class RuaEncontrada(val rua: Int, val nome: String, val bairros: List<Strin
     val descricao: String get() = if (bairros.isEmpty()) nome else "$nome · ${bairros.take(2).joinToString(", ")}${if (bairros.size > 2) "…" else ""}"
 }
 
+/** Resultado da busca: as ruas, da mais provável para a menos, e o número que a pessoa digitou junto, se houver. */
+data class ResultadoBusca(val ruas: List<RuaEncontrada>, val numero: Int?)
+
 /** Como o ponto do número foi achado. */
 enum class Precisao(val texto: String) {
     Interpolado("Posição estimada pelos números vizinhos"),
@@ -24,6 +27,10 @@ class BuscaEndereco(private val c: Cidade) {
 
     private val tokensNome: Array<List<String>> = Array(c.nomes.size) { c.nomesNormalizados[it].split(' ') }
     private val ruasDoNome: Array<IntArray>
+    private val comprimento = DoubleArray(c.totalRuas) { comprimentoRua(it) }
+
+    /** Palavras de cada bairro, para "rua blumenau centro". */
+    private val tokensBairro: Array<List<String>> = Array(c.bairros.size) { Texto.tokens(c.bairros[it]) }
 
     init {
         val l = Array(c.nomes.size) { ArrayList<Int>() }
@@ -31,45 +38,82 @@ class BuscaEndereco(private val c: Cidade) {
         ruasDoNome = Array(l.size) { l[it].toIntArray() }
     }
 
+    /** Só as ruas de [buscar]. */
+    fun buscarRuas(consulta: String, limite: Int = 30): List<RuaEncontrada> = buscar(consulta, limite).ruas
+
     /**
-     * Ruas cujo nome tem todas as palavras digitadas (cada palavra pode ser o começo de uma palavra do nome,
-     * em qualquer ordem). Ruas de mesmo nome em bairros diferentes aparecem separadas, com o bairro.
+     * Busca numa linha só: rua, número e bairro em qualquer ordem ("xv de novembro 500", "blumenau, 120, centro").
+     * - Cada palavra pode ser só o começo da palavra do nome; "Rua" no lugar de "Avenida" não atrapalha.
+     * - Números por extenso, em algarismos ou romanos são iguais (XV = 15 = quinze).
+     * - Sem nada exato, aceita um erro de digitação por palavra (dois nas longas).
+     * Ruas de mesmo nome em bairros diferentes aparecem separadas.
      */
-    fun buscarRuas(consulta: String, limite: Int = 30): List<RuaEncontrada> {
+    fun buscar(consulta: String, limite: Int = 30): ResultadoBusca {
         val q = Texto.tokens(consulta)
+        if (q.isEmpty()) return ResultadoBusca(emptyList(), null)
+        for (tolerante in listOf(false, true)) {
+            // primeiro tudo como nome ("rua 7 de setembro"); depois, cada número do fim para o começo como o da casa
+            procurar(q, null, limite, tolerante).let { if (it.isNotEmpty()) return ResultadoBusca(it, null) }
+            for (i in q.indices.reversed()) {
+                if (i == 0 || !q[i].matches(numeroCasa)) continue
+                val antes = if (i > 1 && q[i - 1] in marcaNumero) i - 1 else i
+                val numero = Texto.numeroCasa(q[i])
+                procurar(q.subList(0, antes) + q.subList(i + 1, q.size), numero, limite, tolerante).let { if (it.isNotEmpty()) return ResultadoBusca(it, numero) }
+            }
+        }
+        return ResultadoBusca(emptyList(), null)
+    }
+
+    /** 3 = palavra igual, 1 = começo da palavra (ou erro de digitação, se [tolerante]), 0 = não casa. */
+    private fun casa(digitada: String, palavra: String, tolerante: Boolean): Int {
+        if (palavra == digitada) return 3
+        val nd = numerais[digitada]
+        if (nd != null && nd == (numerais[palavra] ?: palavra)) return 3
+        if (nd == null && numerais[palavra] == digitada) return 3
+        if (palavra.startsWith(digitada)) return 1
+        return if (tolerante && digitada.length >= 4 && Texto.errosAteComeco(digitada, palavra) <= (if (digitada.length >= 8) 2 else 1)) 1 else 0
+    }
+
+    private class Cand(val nome: Int, val ruas: List<Int>, val pontos: Int, val relevancia: Double)
+
+    private fun procurar(q: List<String>, numero: Int?, limite: Int, tolerante: Boolean): List<RuaEncontrada> {
+        val conteudo = q.filter { it !in Texto.tiposLogradouro && it !in ligacoes }
         if (q.isEmpty()) return emptyList()
-        data class Cand(val nome: Int, val pontos: Int)
         val cands = ArrayList<Cand>()
+        val sobras = ArrayList<String>()
         for (i in tokensNome.indices) {
             if (ruasDoNome[i].isEmpty()) continue
             val t = tokensNome[i]
-            var pontos = 0; var ok = true
+            var pontos = 0; var achouNome = conteudo.isEmpty()
+            sobras.clear()
             for (p in q) {
-                var melhor = -1
-                for (w in t) {
-                    if (w == p) { melhor = 3; break }
-                    if (w.startsWith(p)) melhor = maxOf(melhor, 1)
-                }
-                if (melhor < 0) { ok = false; break }
+                var melhor = 0
+                for (w in t) { melhor = maxOf(melhor, casa(p, w, tolerante)); if (melhor == 3) break }
                 pontos += melhor
+                if (melhor > 0) { if (p !in Texto.tiposLogradouro && p !in ligacoes) achouNome = true }
+                else if (p in Texto.tiposLogradouro && conteudo.isNotEmpty()) pontos -= 2 // "rua" para uma avenida
+                else if (p !in ligacoes) sobras.add(p)
             }
-            if (!ok) continue
+            if (!achouNome) continue
+            // o que não é do nome tem que ser do bairro
+            val ruas = if (sobras.isEmpty()) ruasDoNome[i].toList() else ruasDoNome[i].filter { r ->
+                sobras.all { p -> c.ruaBairros[r].any { b -> tokensBairro[b].any { w -> casa(p, w, tolerante) > 0 } } }
+            }
+            if (ruas.isEmpty()) continue
             // nomes mais curtos e que começam pela primeira palavra digitada vêm antes
             val semTipo = t.dropWhile { it in Texto.tiposLogradouro }
-            if (semTipo.firstOrNull()?.startsWith(q.first()) == true || t.first().startsWith(q.first())) pontos += 2
-            pontos = pontos * 100 - t.size
-            cands.add(Cand(i, pontos))
+            val primeira = conteudo.firstOrNull() ?: q.first()
+            if (semTipo.firstOrNull()?.let { casa(primeira, it, tolerante) > 0 } == true) pontos += 2
+            // empate: a rua que tem o número, e depois a mais conhecida (mais casas e mais comprida)
+            val relevancia = ruas.sumOf { comprimento[it] + 40.0 * (c.ruaEndInicio[it + 1] - c.ruaEndInicio[it]) } + ruas.maxOf { temNumero(it, numero) } * 1e7
+            cands.add(Cand(i, ruas, pontos * 100 - t.size, relevancia))
         }
-        // empate: a rua mais longa (em geral a mais conhecida) vem antes
-        val comp = HashMap<Int, Double>()
-        fun compNome(i: Int) = comp.getOrPut(i) { ruasDoNome[i].sumOf { comprimentoRua(it) } }
-        cands.sortWith(compareByDescending<Cand> { it.pontos }.thenByDescending { compNome(it.nome) }.thenBy { c.nomes[it.nome] })
+        cands.sortWith(compareByDescending<Cand> { it.pontos }.thenByDescending { it.relevancia }.thenBy { c.nomes[it.nome] })
         val saida = ArrayList<RuaEncontrada>()
         for (cand in cands) {
-            val ruas = ruasDoNome[cand.nome]
-            // a mesma rua partida em pedaços no mesmo bairro aparece uma vez só
+            // a mesma rua partida em pedaços no mesmo bairro aparece uma vez só: o pedaço que tem o número, ou o mais comprido
             val porBairro = LinkedHashMap<Int, Int>()
-            for (r in ruas.sortedByDescending { comprimentoRua(it) }) {
+            for (r in cand.ruas.sortedWith(compareByDescending<Int> { temNumero(it, numero) }.thenByDescending { comprimento[it] })) {
                 val b = c.ruaBairros[r].firstOrNull() ?: -1
                 if (b !in porBairro) porBairro[b] = r
             }
@@ -79,6 +123,29 @@ class BuscaEndereco(private val c: Cidade) {
             }
         }
         return saida
+    }
+
+    /** 2 = o número está no mapa; 1 = fica entre os números conhecidos da rua; 0 = não se sabe. */
+    private fun temNumero(rua: Int, numero: Int?): Int {
+        if (numero == null) return 0
+        val a = c.ruaEndInicio[rua]; val b = c.ruaEndInicio[rua + 1]
+        if (a == b) return 0
+        if (java.util.Arrays.binarySearch(c.endNumero, a, b, numero) >= 0) return 2
+        return if (numero in c.endNumero[a]..c.endNumero[b - 1]) 1 else 0
+    }
+
+    private companion object {
+        val numeroCasa = Regex("\\d{1,6}[a-z]?")
+        val marcaNumero = setOf("n", "no", "nr", "num", "numero")
+        val ligacoes = setOf("de", "da", "do", "das", "dos", "e")
+        /** Números por extenso e romanos comuns em nomes de rua. */
+        val numerais: Map<String, String> = HashMap<String, String>().apply {
+            listOf("primeiro" to 1, "um" to 1, "dois" to 2, "tres" to 3, "quatro" to 4, "cinco" to 5, "seis" to 6, "sete" to 7, "oito" to 8, "nove" to 9,
+                "dez" to 10, "onze" to 11, "doze" to 12, "treze" to 13, "quatorze" to 14, "catorze" to 14, "quinze" to 15, "dezesseis" to 16, "dezessete" to 17,
+                "dezoito" to 18, "dezenove" to 19, "vinte" to 20, "trinta" to 30).forEach { (k, v) -> put(k, v.toString()) }
+            listOf("ii", "iii", "iv", "", "vi", "vii", "viii", "ix", "", "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx", "xxi", "xxii", "xxiii")
+                .forEachIndexed { i, r -> if (r.isNotEmpty()) put(r, (i + 2).toString()) }
+        }
     }
 
     fun comprimentoRua(r: Int): Double {
