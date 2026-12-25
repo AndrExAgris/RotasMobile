@@ -169,7 +169,7 @@ abstract class BaseTelas {
     /** Grava a tela em -Pfotos=<pasta>; sem a opção, só confere que a tela desenha. */
     @OptIn(ExperimentalRoborazziApi::class)
     fun foto(nome: String) {
-        tela.waitForIdle()
+        repeat(8) { tela.waitForIdle(); Thread.sleep(40) } // as ruas são desenhadas em outra linha de execução
         val pasta = System.getProperty("fotos").orEmpty()
         if (pasta.isNotEmpty()) captureScreenRoboImage(File(pasta, "$nome.png").path)
     }

@@ -58,7 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +75,7 @@ import io.github.andrexagris.opendesign.odClicavel
 import io.github.andrexagris.opendesign.odTextoSobre
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Altura da folha inferior, como fração da área entre o topo da tela e a barra inferior. Três paradas:
@@ -119,7 +120,8 @@ fun rememberEstadoFolha(inicial: Float = EstadoFolha.MEIO) = remember { EstadoFo
  * principal, sempre à vista. Arrastar a alça ou o cabeçalho muda a altura; rolar a lista também abre a folha
  * antes de rolar, e puxar a lista para baixo no topo recolhe.
  *
- * [mapa] recebe a altura que a folha cobre, para enquadrar os pontos na parte visível.
+ * [mapa] recebe, em pixels, a altura da folha na posição do meio (para enquadrar os pontos na parte visível) e a
+ * altura de agora, que só deve ser lida ao posicionar ou desenhar: assim arrastar a folha não refaz a tela inteira.
  * [sobreMapa] desenha botões flutuantes sobre o mapa, já abaixo da barra de status.
  */
 @Composable
@@ -127,8 +129,8 @@ fun TelaMapaFolha(
     estado: EstadoFolha,
     toasts: OdToasts,
     barraInferior: @Composable () -> Unit = {},
-    mapa: @Composable (alturaFolha: Dp) -> Unit,
-    sobreMapa: @Composable BoxScope.(alturaFolha: Dp) -> Unit = {},
+    mapa: @Composable (alturaMeio: Float, alturaFolha: () -> Int) -> Unit,
+    sobreMapa: @Composable BoxScope.() -> Unit = {},
     cabecalho: @Composable ColumnScope.() -> Unit = {},
     rodape: (@Composable ColumnScope.() -> Unit)? = null,
     lista: LazyListState = rememberLazyListState(),
@@ -144,8 +146,7 @@ fun TelaMapaFolha(
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
             val alturaTotal = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-            val dens = LocalDensity.current
-            val alturaFolha = with(dens) { (alturaTotal * estado.fracao).toDp() }
+            val alturaFolha = remember(estado, alturaTotal) { { (alturaTotal * estado.fracao).roundToInt() } }
 
             fun mover(dyPx: Float) {
                 estado.fracao = (estado.fracao - dyPx / alturaTotal).coerceIn(EstadoFolha.RECOLHIDA, EstadoFolha.ABERTA)
@@ -182,11 +183,16 @@ fun TelaMapaFolha(
                 }
             }
 
-            Box(Modifier.fillMaxSize()) { mapa(alturaFolha) }
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) { sobreMapa(alturaFolha) }
+            Box(Modifier.fillMaxSize()) { mapa(alturaTotal * EstadoFolha.MEIO, alturaFolha) }
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) { sobreMapa() }
 
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(alturaFolha)
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .layout { m, limites ->
+                        val h = alturaFolha()
+                        val p = m.measure(limites.copy(minHeight = h, maxHeight = h))
+                        layout(p.width, h) { p.place(0, 0) }
+                    }
                     .shadow(12.dp, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .background(c.superficie, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)),
             ) {

@@ -1,5 +1,28 @@
 package io.github.andrexagris.rotas.mapa
 
+import android.graphics.Bitmap
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -37,7 +60,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.andrexagris.opendesign.OdEspacos
 import io.github.andrexagris.opendesign.OdTema
@@ -53,22 +75,30 @@ import kotlin.math.min
  * Câmera do mapa: centro (cx, cy) em metros da projeção da cidade e escala em pixels por metro.
  * Tela: sx = (x − cx)·escala + largura/2; sy = altura/2 − (y − cy)·escala (y do mundo cresce para o norte).
  */
-@Stable
-class CameraMapa {
-    var cx by mutableFloatStateOf(0f)
-    var cy by mutableFloatStateOf(0f)
-    var escala by mutableFloatStateOf(0.05f)
-    var largura by mutableIntStateOf(0)
-    var altura by mutableIntStateOf(0)
-    /** Muda a cada movimento, para quem precisa saber que a câmera mexeu. */
-    var versao by mutableIntStateOf(0)
-
-    private var pendente: FloatArray? = null
-
+interface Vista {
+    val cx: Float; val cy: Float
+    val escala: Float
+    val largura: Int; val altura: Int
     fun telaX(x: Float) = (x - cx) * escala + largura / 2f
     fun telaY(y: Float) = altura / 2f - (y - cy) * escala
     fun mundoX(sx: Float) = (sx - largura / 2f) / escala + cx
     fun mundoY(sy: Float) = (altura / 2f - sy) / escala + cy
+}
+
+/** Uma vista parada, para desenhar fora da linha principal. */
+internal data class VistaFixa(override val cx: Float, override val cy: Float, override val escala: Float, override val largura: Int, override val altura: Int) : Vista
+
+@Stable
+class CameraMapa : Vista {
+    override var cx by mutableFloatStateOf(0f)
+    override var cy by mutableFloatStateOf(0f)
+    override var escala by mutableFloatStateOf(0.05f)
+    override var largura by mutableIntStateOf(0)
+    override var altura by mutableIntStateOf(0)
+    /** Muda a cada movimento, para quem precisa saber que a câmera mexeu. */
+    var versao by mutableIntStateOf(0)
+
+    private var pendente: FloatArray? = null
 
     /**
      * Enquadra a caixa (em metros) com uma margem em pixels, na faixa visível da tela: sem os [cima] pixels do
@@ -104,6 +134,20 @@ class CameraMapa {
         cx -= pan.x / escala
         cy += pan.y / escala
         versao++
+    }
+
+    /** Continua o movimento do dedo, freando aos poucos. */
+    internal suspend fun deslizar(vx: Float, vy: Float) {
+        var ant = Offset.Zero
+        AnimationState(Offset.VectorConverter, Offset.Zero, Offset(vx, vy)).animateDecay(exponentialDecay(frictionMultiplier = 1.6f)) {
+            mover(value - ant, 1f, Offset(largura / 2f, altura / 2f)); ant = value
+        }
+    }
+
+    /** Aproxima aos poucos em torno de um ponto da tela (toque duplo). */
+    internal suspend fun aproximar(vezes: Float, centro: Offset) {
+        var ant = 1f
+        animate(1f, vezes, animationSpec = tween(220)) { v, _ -> mover(Offset.Zero, v / ant, centro); ant = v }
     }
 
     companion object {
@@ -155,6 +199,8 @@ class DesenhoMapa(val cidade: Cidade) {
         nomeados = Array(n) { listas[it].toIntArray() }
     }
 
+    internal val quadros = QuadrosMapa(this)
+
     private fun blocoDe(x: Float, y: Float): Int {
         val bx = ((x - minX) / bloco).toInt().coerceIn(0, colunas - 1)
         val by = ((y - minY) / bloco).toInt().coerceIn(0, linhas - 1)
@@ -169,6 +215,44 @@ class DesenhoMapa(val cidade: Cidade) {
             else -> 3
         }
     }
+}
+
+/** O mapa das ruas já desenhado num bitmap um pouco maior que a tela, na [vista] em que foi feito. */
+internal class QuadroMapa(val bitmap: Bitmap, val vista: VistaFixa, val tinta: Tinta, val apagado: Boolean) {
+    /** Cobre a tela da câmera, na mesma escala e ainda com alguma folga? Senão, é hora de fazer outro. */
+    fun serve(v: Vista): Boolean {
+        if (v.escala != vista.escala) return false
+        val sobraX = (vista.largura - v.largura) / 2f - abs(v.cx - vista.cx) * v.escala
+        val sobraY = (vista.altura - v.altura) / 2f - abs(v.cy - vista.cy) * v.escala
+        return sobraX >= v.largura * 0.08f && sobraY >= v.altura * 0.08f
+    }
+}
+
+/**
+ * Desenha as ruas e os nomes fora da linha principal. Enquanto o dedo arrasta ou aproxima, a tela só move e estica
+ * o último quadro pronto, o que é leve em qualquer celular; o quadro novo entra quando fica pronto.
+ */
+internal class QuadrosMapa(private val desenho: DesenhoMapa) {
+    private val vez = Mutex()
+    private val bitmaps = arrayOfNulls<Bitmap>(3) // um na tela, um que pode ainda estar saindo dela e um sendo feito
+    private var proximo = 0
+    /** O último quadro, para o mapa já aparecer ao trocar de tela. */
+    @Volatile var ultimo: QuadroMapa? = null
+        private set
+
+    suspend fun fazer(v: VistaFixa, tinta: Tinta, apagado: Boolean): QuadroMapa = withContext(Dispatchers.Default) {
+        vez.withLock {
+            val w = (v.largura * FOLGA).toInt(); val h = (v.altura * FOLGA).toInt()
+            val b = bitmaps[proximo]?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565).also { bitmaps[proximo] = it }
+            proximo = (proximo + 1) % bitmaps.size
+            val maior = v.copy(largura = w, altura = h)
+            b.eraseColor(tinta.fundo)
+            desenharRuas(android.graphics.Canvas(b), maior, desenho, tinta, apagado)
+            QuadroMapa(b, maior, tinta, apagado).also { ultimo = it }
+        }
+    }
+
+    private companion object { const val FOLGA = 1.5f }
 }
 
 /** Marcador numerado (parada) ou de partida/destino (quadrado). [ultima]: selo de parada travada como a última. */
@@ -202,8 +286,8 @@ fun Mapa(
     aoSoltar: () -> Unit = {},
     aoTocar: ((x: Float, y: Float) -> Unit)? = null,
     aoTocarMarcador: ((indice: Int) -> Unit)? = null,
-    /** Distância do crédito do OpenStreetMap até o pé do mapa (para ficar acima de uma folha inferior). */
-    creditoBaixo: Dp = 0.dp,
+    /** Distância, em pixels, do crédito do OpenStreetMap até o pé do mapa (para ficar acima de uma folha inferior). */
+    creditoBaixo: () -> Int = { 0 },
     descricao: String = "Mapa",
     sobre: @Composable BoxScope.() -> Unit = {},
 ) {
@@ -216,7 +300,7 @@ fun Mapa(
     val aoToqM by rememberUpdatedState(aoTocarMarcador)
     val marc by rememberUpdatedState(marcadores)
 
-    val tinta = remember(c) {
+    val tinta = remember(c, dens) {
         Tinta(
             fundo = c.fundo.toArgb(),
             // vias em tons discretos: o que chama a atenção são os marcadores e os trajetos
@@ -230,14 +314,29 @@ fun Mapa(
         )
     }
 
+    val apagado = linhas.isNotEmpty() // com trajetos por cima, as ruas ficam mais discretas
+    var quadro by remember(desenho) { mutableStateOf(desenho?.quadros?.ultimo) }
+    LaunchedEffect(camera, desenho, tinta, apagado) {
+        if (desenho == null) return@LaunchedEffect
+        snapshotFlow { VistaFixa(camera.cx, camera.cy, camera.escala, camera.largura, camera.altura) }.conflate().collect { v ->
+            if (v.largura == 0 || v.altura == 0) return@collect
+            val q = quadro
+            if (q == null || q.tinta !== tinta || q.apagado != apagado || !q.serve(v)) quadro = desenho.quadros.fazer(v, tinta, apagado)
+        }
+    }
+    val escopo = rememberCoroutineScope()
+    val andando = remember { arrayOfNulls<Job>(1) }
+
     Box(modifier.clipToBounds().background(c.fundo).semantics { contentDescription = descricao }) {
         Canvas(
             Modifier.fillMaxSize()
                 .onSizeChanged { camera.tamanho(it.width, it.height) }
                 .pointerInput(camera) {
                     val slop = viewConfiguration.touchSlop
+                    var toqueAntes = 0L; var lugarAntes = Offset.Zero
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        andando[0]?.cancel() // tocar para o mapa que ainda estava deslizando
                         // arrastar um pino ou canto?
                         val alvo = arrast.indices.minByOrNull { i ->
                             val a = arrast[i]
@@ -266,10 +365,12 @@ fun Mapa(
                         var moveu = false
                         var total = Offset.Zero
                         var multi = false
+                        val veloz = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                         while (true) {
                             val ev = awaitPointerEvent()
                             if (ev.changes.none { it.pressed }) break
                             if (ev.changes.count { it.pressed } > 1) multi = true
+                            else ev.changes.first { it.pressed }.let { veloz.addPosition(it.uptimeMillis, it.position) }
                             val zoom = ev.calculateZoom(); val pan = ev.calculatePan(); val centro = ev.calculateCentroid(useCurrent = true)
                             total += pan
                             if (!moveu && (total.getDistance() > slop || abs(zoom - 1f) > 0.01f)) moveu = true
@@ -278,7 +379,18 @@ fun Mapa(
                                 ev.changes.forEach { it.consume() }
                             }
                         }
+                        if (moveu && !multi) {
+                            val v = veloz.calculateVelocity()
+                            if (hypot(v.x, v.y) > 250 * dens) andando[0] = escopo.launch { camera.deslizar(v.x, v.y) }
+                        }
                         if (!moveu && !multi) {
+                            // o toque vale na hora; um segundo toque no mesmo lugar também aproxima
+                            if (down.uptimeMillis - toqueAntes < viewConfiguration.doubleTapTimeoutMillis && (down.position - lugarAntes).getDistance() < 40 * dens) {
+                                toqueAntes = 0
+                                andando[0] = escopo.launch { camera.aproximar(2f, down.position) }
+                                return@awaitEachGesture
+                            }
+                            toqueAntes = down.uptimeMillis; lugarAntes = down.position
                             val m = marc
                             val toque = aoToqM
                             val perto = if (toque == null) null else m.indices.filter { !m[it].apagado }.minByOrNull { i ->
@@ -293,14 +405,23 @@ fun Mapa(
             camera.versao // redesenha quando a câmera muda
             drawIntoCanvas { cv ->
                 val nc = cv.nativeCanvas
-                desenharMapa(nc, camera, desenho, tinta, contornos, retangulo, linhas, marcadores, arrastaveis)
+                quadro?.let { q ->
+                    val e = camera.escala / q.vista.escala
+                    val x = camera.telaX(q.vista.cx); val y = camera.telaY(q.vista.cy)
+                    val mw = q.vista.largura * e / 2; val mh = q.vista.altura * e / 2
+                    tinta.destino.set(x - mw, y - mh, x + mw, y + mh)
+                    // na mesma escala, alinha aos pixels para as linhas não borrarem
+                    if (e == 1f) tinta.destino.offsetTo(tinta.destino.left.roundToInt().toFloat(), tinta.destino.top.roundToInt().toFloat())
+                    nc.drawBitmap(q.bitmap, null, tinta.destino, tinta.filtro)
+                }
+                desenharSobre(nc, camera, tinta, contornos, retangulo, linhas, marcadores, arrastaveis)
             }
         }
         sobre()
         Text(
             "© colaboradores do OpenStreetMap",
             style = OdTema.tipografia.labelSm, color = c.texto2,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = creditoBaixo).padding(OdEspacos.e1)
+            modifier = Modifier.align(Alignment.BottomEnd).offset { IntOffset(0, -creditoBaixo()) }.padding(OdEspacos.e1)
                 .background(c.fundo.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
         )
     }
@@ -314,43 +435,57 @@ internal class Tinta(val fundo: Int, val vias: IntArray, val texto: Int, val con
     val cheio = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     val numero = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12.5f * densidade; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
     val caminho = Path()
+    val destino = RectF()
+    val filtro = Paint(Paint.FILTER_BITMAP_FLAG)
+    // as ruas são desenhadas em outra linha de execução: tintas só delas
+    val ruas = Paint(via)
 }
 
-private fun desenharMapa(
-    nc: android.graphics.Canvas, cam: CameraMapa, desenho: DesenhoMapa?, t: Tinta, contornos: List<FloatArray>, retangulo: RectF?,
+/** As ruas e os nomes delas. Roda fora da linha principal. */
+internal fun desenharRuas(nc: android.graphics.Canvas, v: Vista, desenho: DesenhoMapa, t: Tinta, apagado: Boolean) {
+    val d = t.densidade
+    val w = v.largura.toFloat(); val h = v.altura.toFloat()
+    val e = v.escala
+    // área visível em metros (com folga)
+    val folga = 400f
+    val vx0 = v.mundoX(0f) - folga; val vx1 = v.mundoX(w) + folga
+    val vy0 = v.mundoY(h) - folga; val vy1 = v.mundoY(0f) + folga
+    nc.save()
+    nc.translate(w / 2, h / 2)
+    nc.scale(e, -e)
+    nc.translate(-v.cx, -v.cy)
+    val zoomLargura = when { e > 2f -> 2.2f; e > 0.8f -> 1.6f; else -> 1f }
+    val larguras = floatArrayOf(1f, 1.4f, 2f, 3f)
+    val minimo = floatArrayOf(0.35f, 0.05f, 0f, 0f) // escala mínima de cada grupo
+    for (g in 0..3) {
+        if (e < minimo[g]) continue
+        t.ruas.color = if (!apagado) t.vias[g] else (t.vias[g] and 0x00FFFFFF) or (((t.vias[g] ushr 24) * 0.6f).toInt() shl 24)
+        t.ruas.strokeWidth = larguras[g] * zoomLargura * d / e
+        for (b in desenho.caminhos.indices) {
+            val p = desenho.caminhos[b][g] ?: continue
+            val cx = desenho.caixas[b]
+            // nas caixas, top é o menor y e bottom o maior
+            if (cx.right < vx0 || cx.left > vx1 || cx.bottom < vy0 || cx.top > vy1) continue
+            nc.drawPath(p, t.ruas)
+        }
+    }
+    nc.restore()
+    if (e > 0.35f) desenharRotulos(nc, v, desenho, t, vx0, vx1, vy0, vy1)
+}
+
+/** Tudo o que fica por cima das ruas: contornos, trajetos, marcadores e pinos. */
+private fun desenharSobre(
+    nc: android.graphics.Canvas, cam: CameraMapa, t: Tinta, contornos: List<FloatArray>, retangulo: RectF?,
     linhas: List<Linha>, marcadores: List<Marcador>, arrastaveis: List<Arrastavel>,
 ) {
     val d = t.densidade
     val w = cam.largura.toFloat(); val h = cam.altura.toFloat()
     if (w == 0f) return
     val e = cam.escala
-    // área visível em metros (com folga)
-    val folga = 400f
-    val vx0 = cam.mundoX(0f) - folga; val vx1 = cam.mundoX(w) + folga
-    val vy0 = cam.mundoY(h) - folga; val vy1 = cam.mundoY(0f) + folga
-
     nc.save()
     nc.translate(w / 2, h / 2)
     nc.scale(e, -e)
     nc.translate(-cam.cx, -cam.cy)
-
-    if (desenho != null) {
-        val zoomLargura = when { e > 2f -> 2.2f; e > 0.8f -> 1.6f; else -> 1f }
-        val larguras = floatArrayOf(1f, 1.4f, 2f, 3f)
-        val minimo = floatArrayOf(0.35f, 0.05f, 0f, 0f) // escala mínima de cada grupo
-        for (g in 0..3) {
-            if (e < minimo[g]) continue
-            t.via.color = if (linhas.isEmpty()) t.vias[g] else (t.vias[g] and 0x00FFFFFF) or (((t.vias[g] ushr 24) * 0.6f).toInt() shl 24)
-            t.via.strokeWidth = larguras[g] * zoomLargura * d / e
-            for (b in desenho.caminhos.indices) {
-                val p = desenho.caminhos[b][g] ?: continue
-                val cx = desenho.caixas[b]
-                // nas caixas, top é o menor y e bottom o maior
-                if (cx.right < vx0 || cx.left > vx1 || cx.bottom < vy0 || cx.top > vy1) continue
-                nc.drawPath(p, t.via)
-            }
-        }
-    }
 
     // contornos (município) e retângulo (área escolhida)
     if (contornos.isNotEmpty()) {
@@ -381,9 +516,6 @@ private fun desenharMapa(
         nc.drawPath(t.caminho, t.linha)
     }
     nc.restore()
-
-    // nomes das ruas (em coordenadas de tela)
-    if (desenho != null && e > 0.35f) desenharRotulos(nc, cam, desenho, t, vx0, vx1, vy0, vy1)
 
     // marcadores
     // os apagados primeiro, o destacado por último (fica por cima)
@@ -441,7 +573,7 @@ private fun desenharMapa(
 
 private fun m2(m: Marcador) = m.apagado
 
-private fun desenharRotulos(nc: android.graphics.Canvas, cam: CameraMapa, desenho: DesenhoMapa, t: Tinta, vx0: Float, vx1: Float, vy0: Float, vy1: Float) {
+private fun desenharRotulos(nc: android.graphics.Canvas, cam: Vista, desenho: DesenhoMapa, t: Tinta, vx0: Float, vx1: Float, vy0: Float, vy1: Float) {
     val c = desenho.cidade
     val e = cam.escala
     val d = t.densidade
@@ -457,7 +589,7 @@ private fun desenharRotulos(nc: android.graphics.Canvas, cam: CameraMapa, desenh
             if (cx.right < vx0 || cx.left > vx1 || cx.bottom < vy0 || cx.top > vy1) continue
             for (s in desenho.nomeados[b]) {
                 if (c.segClasse[s].toInt() != classe) continue
-                if (total >= 40) return
+                if (total >= 90) return
                 val nome = c.segNome[s]
                 if ((nomesUsados[nome] ?: 0) >= 2) continue
                 val i0 = c.geoInicio[s]; val i1 = c.geoInicio[s + 1]
@@ -473,10 +605,12 @@ private fun desenharRotulos(nc: android.graphics.Canvas, cam: CameraMapa, desenh
                 val bx = cam.telaX(c.geoX[i1 - 1]); val by = cam.telaY(c.geoY[i1 - 1])
                 val mx = (ax + bx) / 2; val my = (ay + by) / 2
                 if (mx < 0 || my < 0 || mx > cam.largura || my > cam.altura) continue
-                val chave = ((mx / celula).toLong() shl 32) or ((my / celula).toLong() and 0xffffffffL)
+                // a grade que evita nomes amontoados é presa ao mundo: arrastar o mapa não troca os nomes de lugar
+                val gx = floor((mx + cam.cx * e) / celula).toLong(); val gy = floor((my - cam.cy * e) / celula).toLong()
+                val chave = (gx shl 32) or (gy and 0xffffffffL)
                 if (chave in ocupadas) continue
                 ocupadas.add(chave)
-                for (dx in -1..1) for (dy in -1..1) ocupadas.add((((mx / celula).toLong() + dx) shl 32) or (((my / celula).toLong() + dy) and 0xffffffffL))
+                for (dx in -1..1) for (dy in -1..1) ocupadas.add(((gx + dx) shl 32) or ((gy + dy) and 0xffffffffL))
                 var ang = Math.toDegrees(atan2((by - ay).toDouble(), (bx - ax).toDouble())).toFloat()
                 if (ang > 90) ang -= 180f
                 if (ang < -90) ang += 180f

@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -134,10 +135,9 @@ fun TelaInicio(
 
     TelaMapaFolha(
         folha, toasts, barra,
-        mapa = { alturaFolha ->
-            // a altura da folha na posição do meio, para enquadrar sem os pontos ficarem por baixo dela
-            val px = with(dens) { alturaFolha.toPx() } / folha.fracao * EstadoFolha.MEIO
-            if (folhaPx == 0f || kotlin.math.abs(folhaPx - px) > 4f) folhaPx = px
+        mapa = { alturaMeio, alturaFolha ->
+            // enquadra pela folha no meio, para os pontos não ficarem por baixo dela
+            SideEffect { folhaPx = alturaMeio }
             Mapa(
                 camera, aberta.desenho, Modifier.fillMaxSize(), marcadores = marcadores,
                 aoTocarMarcador = { i -> selecionar(pontos[i]) },

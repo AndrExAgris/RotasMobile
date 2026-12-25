@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -133,9 +134,9 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
     TelaMapaFolha(
         folha, toasts,
         barraInferior = { EspacoNavegacao() },
-        mapa = { alturaFolha ->
-            val px = with(dens) { alturaFolha.toPx() } / folha.fracao * EstadoFolha.MEIO
-            if (folhaPx == 0f || kotlin.math.abs(folhaPx - px) > 4f) folhaPx = px
+        mapa = { alturaMeio, alturaFolha ->
+            // enquadra pela folha no meio, para os pontos não ficarem por baixo dela
+            SideEffect { folhaPx = alturaMeio }
             Mapa(
                 camera, aberta.desenho, Modifier.fillMaxSize(), marcadores = marcadores, linhas = linhas,
                 aoTocarMarcador = { i -> pontos[i]?.let { selecionar(it) } },
