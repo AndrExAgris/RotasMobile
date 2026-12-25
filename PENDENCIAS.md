@@ -18,3 +18,7 @@ Itens adiados e ideias para depois.
 - **Servidor de mapas reserva**: o download usa só o `overpass-api.de` (tenta de novo sozinho quando ele está ocupado). Se ele ficar fora do ar por muito tempo, dá para cair para outro servidor Overpass.
 - **Ícone**: conferido só pelas medidas da zona segura. Vale olhar no celular de verdade e ajustar o desenho se quiser.
 - **Carros manuais**: o número de carros é exato (cada carro com pelo menos uma parada), como combinado. Uma opção "até N carros" ficou de fora.
+- **Abrir o Uber já com as paradas**: o Uber aceita um link com partida, destino e até 5 paradas extras. Pouparia o copiar e colar, mas muda o fluxo; decidir antes.
+- **Colar uma lista de endereços** (do WhatsApp, por exemplo) ou ditar por voz, criando várias paradas de uma vez.
+- **Restrições de conversão**: o cálculo respeita mão única, mas não as placas de "proibido virar à esquerda" do OpenStreetMap.
+- **Trava num carro que não existe mais**: hoje o app avisa. A alternativa seria aumentar os carros sozinho.

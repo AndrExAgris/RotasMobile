@@ -37,3 +37,7 @@ Início: 25/12/2026, 13:34 UTC (10:34 em Brasília). Para voltar ao que era: tag
 13. **Compartilhar.** O resumo tem o endereço da partida (ou o destino no fim de cada carro) e quantas pessoas vão em cada um; com um carro em destaque, compartilha só ele, para mandar a quem vai nele. Texto conferido por teste. Próxima: configurações e backup.
 14. **Configurações e backup.** Bugs corrigidos: importar um backup trocava a lista de paradas sem avisar (agora pergunta: só os lugares ou tudo); um arquivo estragado podia ser importado pela metade (agora é conferido inteiro antes de mudar qualquer coisa). Linha da lotação padrão alinhada. Próxima: telas pequenas, acessibilidade e revisão final.
 15. **Telas pequenas, acessibilidade e revisão final.** Num celular pequeno com letra grande, a folha do meio escondia a lista inteira e o mapa do pino ficava com uma faixa: agora a folha se ajusta ao conteúdo e o mapa do pino nunca fica com menos de 40% da altura. Botões de copiar com 48 dp. Testes de tela pequena com letra grande de ponta a ponta.
+
+## Entrega
+
+Versão 0.3.0 (versionCode 4). Medido de novo nas mesmas condições (Joinville, JVM do servidor): preparação 3222 → 2341 ms, arquivo 2,07 → 0,77 MB, carregar 155 → 159 ms, 10 paradas 45 a 111 → 42 a 92 ms. 83 testes passando.

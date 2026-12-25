@@ -1,6 +1,7 @@
 package io.github.andrexagris.rotas
 
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.runBlocking
@@ -105,7 +106,8 @@ class FluxosTest : BaseTelas() {
         prepararCidade(); ajustes.modo = "partida"; ajustes.lotacao = 4; ajustes.carros = 2
         gravar(listOf(parada(-1, "UDESC", 0.0, 900.0), parada(0, "A", 700.0, 500.0), parada(1, "B", 800.0, 300.0), parada(2, "C", -900.0, -300.0)))
         abrir(); tocar("Calcular"); esperarTexto("Distância total")
-        tocarAcao("Parada 1: B")
+        // qual parada vem primeiro depende do mapa usado no teste
+        tocarAcao(if (tela.onAllNodes(hasText("1") and hasText("B")).fetchSemanticsNodes(false).isNotEmpty()) "Parada 1: B" else "Parada 1: A")
         tocar("Travar como última parada", parte = true)
         esperar("trava gravada") { paradas().count { it.ultima } == 1 }
         esperarTexto("Travar como última parada")

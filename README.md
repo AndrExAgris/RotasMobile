@@ -9,13 +9,13 @@ O app não faz navegação curva a curva, não vê trânsito e não calcula pre�
 ## Recursos
 
 - **Mapa da sua cidade no celular**: baixado uma vez do OpenStreetMap (com Wi-Fi) e depois tudo funciona sem internet. Para cidades grandes, dá para escolher só uma área no mapa.
-- **Busca de endereço offline**: rua, número e bairro, com o pino ajustável no mapa.
+- **Busca de endereço offline**: rua, número e bairro numa linha só, mesmo com erro de digitação, com o pino ajustável no mapa.
 - **Ponto de partida** por lugar salvo, endereço, toque no mapa ou sua localização.
 - **Paradas** com nome opcional e quantas pessoas descem em cada uma.
 - **Lugares salvos** para o grupo de sempre.
 - **Divisão em carros** pela lotação (4 por padrão), com o número de carros calculado e editável, e **modo Entrega** (um carro, sem limite).
 - **Resultado exato** até 15 paradas (programação dinâmica), com as **três melhores soluções** para comparar; acima disso, uma boa aproximação, avisada na tela.
-- Trajeto de cada carro no mapa, **copiar endereços em ordem** para colar no Uber e compartilhar o resumo.
+- Trajeto de cada carro no mapa, **copiar endereços em ordem** com um botão só, para colar no Uber, e compartilhar o resumo (de todos ou de um carro).
 - **Travar uma parada num carro** e recalcular.
 - Ruas de mão única respeitadas. Sem volta ao ponto de partida: o objetivo é a menor distância somada de todos os carros.
 - Visual do [Open Design](https://github.com/AndrExAgris/OpenDesign), tema escuro com fundo cinza, ardósia ou OLED.
