@@ -56,6 +56,8 @@ fun TelaModo(
     toasts: OdToasts,
     barra: @Composable () -> Unit,
     aoVoltar: (() -> Unit)?,
+    /** O tipo do cálculo anterior, para achar rápido o de sempre. */
+    ultimo: Modo? = null,
     aoEscolher: (Modo) -> Unit,
 ) {
     OdTelaApp(if (atual == null) "Novo cálculo" else "Tipo de cálculo", aoVoltar = aoVoltar, toasts = toasts, barraInferior = barra) { padding ->
@@ -69,13 +71,13 @@ fun TelaModo(
                 else "As paradas da lista continuam. Só muda a forma de calcular.",
                 style = OdTema.tipografia.bodyMdParagrafo, color = OdTema.cores.texto2,
             )
-            for (m in Modo.entries) CartaoModo(m, selecionado = m == atual) { aoEscolher(m) }
+            for (m in Modo.entries) CartaoModo(m, selecionado = m == atual, ultimo = atual == null && m == ultimo) { aoEscolher(m) }
         }
     }
 }
 
 @Composable
-private fun CartaoModo(modo: Modo, selecionado: Boolean, aoClicar: () -> Unit) {
+private fun CartaoModo(modo: Modo, selecionado: Boolean, ultimo: Boolean, aoClicar: () -> Unit) {
     val c = OdTema.cores
     val forma = RoundedCornerShape(OdRaios.painel)
     Row(
@@ -90,6 +92,7 @@ private fun CartaoModo(modo: Modo, selecionado: Boolean, aoClicar: () -> Unit) {
     ) {
         OdQuadroIcone(modo.icone, modo.cor(), 64.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(OdEspacos.e1)) {
+            if (ultimo) Text("USADO POR ÚLTIMO", style = OdTema.tipografia.labelSm, color = c.primaria.texto)
             Text(modo.nome, style = OdTema.tipografia.titleLg, color = c.texto)
             Text(modo.explicacao, style = OdTema.tipografia.bodyMdParagrafo, color = c.texto2)
         }

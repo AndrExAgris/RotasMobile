@@ -417,4 +417,35 @@ class OtimizadorTest {
         assertTrue(r.exato)
         r.solucoes.forEach { conferirSolucao(p, it) }
     }
+
+    /** O aviso antes de calcular tem que concordar com o cálculo: só avisa quando nenhuma divisão existe. */
+    @Test
+    fun validarGrupoConcordaComForcaBruta() {
+        val rnd = Random(77)
+        var impossiveis = 0
+        repeat(400) {
+            val n = 1 + rnd.nextInt(6); val k = 1 + rnd.nextInt(minOf(n, 3)); val lot = 2 + rnd.nextInt(4)
+            val pessoas = IntArray(n) { 1 + rnd.nextInt(3) }
+            val travas = IntArray(n) { if (rnd.nextInt(3) == 0) 1 + rnd.nextInt(k) else 0 }
+            val ultimas = BooleanArray(n) { rnd.nextInt(5) == 0 }
+            var existe = false
+            val carro = IntArray(n)
+            fun tentar(i: Int) {
+                if (existe) return
+                if (i == n) {
+                    existe = (0 until k).all { c ->
+                        val g = (0 until n).filter { carro[it] == c }
+                        g.isNotEmpty() && g.sumOf { pessoas[it] } <= lot && g.count { ultimas[it] } <= 1
+                    }
+                    return
+                }
+                for (c in 0 until k) if (travas[i] == 0 || travas[i] == c + 1) { carro[i] = c; tentar(i + 1) }
+            }
+            tentar(0)
+            val aceita = try { Otimizador.validarGrupo(Problema(emptyArray(), pessoas, k, lot, travas, ultimas)); true } catch (e: ProblemaInvalido) { false }
+            assertEquals("pessoas ${pessoas.toList()} carros $k lotação $lot travas ${travas.toList()} últimas ${ultimas.toList()}", existe, aceita)
+            if (!existe) impossiveis++
+        }
+        assertTrue(impossiveis in 50..350)
+    }
 }

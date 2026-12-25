@@ -79,4 +79,12 @@ class FluxosTest : BaseTelas() {
         tocar("Adicionar parada")
         esperar("gravada") { paradas().size == 2 }
     }
+
+    @Test fun avisaAntesDeCalcularQueOGrupoNaoCabe() {
+        prepararCidade(); ajustes.modo = "partida"; ajustes.lotacao = 4; ajustes.carros = 2
+        gravar(listOf(parada(-1, "UDESC", 0.0, 900.0), parada(0, "A", 700.0, 500.0, pessoas = 3), parada(1, "B", -600.0, 300.0, pessoas = 3), parada(2, "C", 300.0, -300.0, pessoas = 2)))
+        abrir(); esperarTexto("Não dá para dividir em 2 carros")
+        foto("17-aviso")
+        tocarAcao("Ajustar carros e lugares"); esperarTexto("Lugares por carro"); foto("18-carros")
+    }
 }

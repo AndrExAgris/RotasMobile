@@ -37,7 +37,8 @@ object Otimizador {
     const val LIMITE_PARADAS = 40
     private const val INF = Float.POSITIVE_INFINITY
 
-    fun validar(p: Problema) {
+    /** O grupo cabe nos carros, com as travas? Não usa as distâncias: serve para avisar antes de calcular. */
+    fun validarGrupo(p: Problema) {
         val n = p.n
         if (n == 0) throw ProblemaInvalido("Adicione pelo menos uma parada.")
         if (n > LIMITE_PARADAS) throw ProblemaInvalido("São no máximo $LIMITE_PARADAS paradas.")
@@ -63,6 +64,18 @@ object Otimizador {
                 throw ProblemaInvalido("O carro $c tem duas paradas travadas como última. Ele só pode terminar numa.")
             }
         }
+        if (acharDivisao(p.pessoas, p.carros, p.lotacao, p.travas, p.ultimas) == null) {
+            val comTravas = p.travas.any { it > 0 } || nUltimas > 0
+            throw ProblemaInvalido(
+                "Não dá para dividir em ${p.carros} ${if (p.carros == 1) "carro" else "carros"} sem separar quem está junto. Aumente os carros ou os lugares" +
+                    if (comTravas) ", ou solte alguma trava." else ".",
+            )
+        }
+    }
+
+    fun validar(p: Problema) {
+        validarGrupo(p)
+        val n = p.n
         for (i in 0..n) for (j in 0..n) if (p.d[i][j].isInfinite()) throw ProblemaInvalido("Não há caminho de carro entre dois pontos. Ajuste o pino da parada.")
     }
 

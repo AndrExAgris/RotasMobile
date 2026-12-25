@@ -344,6 +344,23 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     fun carrosEmUso(lista: List<Parada> = paradas, cfg: Configuracao = _config.value): Int =
         if (cfg.entrega) 1 else if (cfg.carrosManual > 0) cfg.carrosManual.coerceAtMost(maxOf(1, lista.size)) else carrosAutomaticos(lista, cfg)
 
+    /** O que impede o grupo de caber nos carros, para avisar já na lista; null se está tudo certo. */
+    fun avisoDosCarros(lista: List<Parada>, cfg: Configuracao): String? {
+        if (lista.isEmpty() || cfg.entrega) return null
+        return try {
+            Otimizador.validarGrupo(
+                Problema(
+                    emptyArray(), IntArray(lista.size) { lista[it].pessoas }, carrosEmUso(lista, cfg), cfg.lotacaoAtual,
+                    IntArray(lista.size) { lista[it].trava }, BooleanArray(lista.size) { !cfg.modo.destino && lista[it].ultima }, cfg.modo.destino,
+                ),
+            )
+            null
+        } catch (e: ProblemaInvalido) { e.message }
+    }
+
+    /** O tipo usado da última vez, ou null se nenhum foi escolhido ainda. */
+    val ultimoModo: Modo? get() = if (ajustes.escolheuModo) _config.value.modo else null
+
     // ---------------- Cálculo ----------------
 
     /** Calcula a ordem e a divisão. Devolve uma mensagem de erro, ou null se deu certo. */

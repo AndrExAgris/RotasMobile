@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ import io.github.andrexagris.opendesign.OdTipoBotao
 import io.github.andrexagris.opendesign.OdTipoToast
 import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.opendesign.OdTituloSecao
+import io.github.andrexagris.opendesign.odClicavel
 import io.github.andrexagris.rotas.CidadeAberta
 import io.github.andrexagris.rotas.Configuracao
 import io.github.andrexagris.rotas.Modelo
@@ -133,8 +135,11 @@ fun TelaInicio(
     // enquadra ao abrir e quando muda o número de pontos
     LaunchedEffect(aberta, marcadores.size, todas != null, folhaPx > 0f) { if (todas != null && folhaPx > 0f) enquadrar() }
 
+    val lista = rememberLazyListState()
+    val aviso = remember(paradas, config) { modelo.avisoDosCarros(paradas, config) }
+
     TelaMapaFolha(
-        folha, toasts, barra,
+        folha, toasts, barra, lista = lista,
         mapa = { alturaMeio, alturaFolha ->
             // enquadra pela folha no meio, para os pontos não ficarem por baixo dela
             SideEffect { folhaPx = alturaMeio }
@@ -160,7 +165,12 @@ fun TelaInicio(
                 if (sel.partida) corPonto() else corParadaLivre(), sel.partida,
                 sel.titulo, sel.endereco.takeIf { sel.nome.isNotBlank() },
             ) { selecionada = null }
-            else CabecalhoLista(modo, paradas, modelo.carrosEmUso(paradas, config), aoTrocarModo)
+            else CabecalhoLista(modo, paradas, modelo.carrosEmUso(paradas, config), aoTrocarModo) {
+                escopo.launch {
+                    folha.abrirAte(EstadoFolha.ABERTA)
+                    lista.animateScrollToItem((lista.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                }
+            }
         },
         // o botão principal é sempre o próximo passo; com tudo pronto, calcular fica ao lado de adicionar mais uma
         rodape = {
@@ -203,6 +213,8 @@ fun TelaInicio(
             }
             return@TelaMapaFolha
         }
+
+        if (aviso != null) item("aviso") { Aviso(aviso, OdIcones.Aviso) }
 
         // lista em trajeto: partida no topo (ou destino no fim), paradas numeradas e o "Adicionar parada"
         val linha = c.bordaControle
@@ -290,7 +302,7 @@ fun TelaInicio(
 
 /** Cabeçalho da folha com a lista: tipo de cálculo, resumo e o Trocar. */
 @Composable
-private fun CabecalhoLista(modo: Modo, paradas: List<Parada>, carros: Int, aoTrocar: () -> Unit) {
+private fun CabecalhoLista(modo: Modo, paradas: List<Parada>, carros: Int, aoTrocar: () -> Unit, aoAjustarCarros: () -> Unit) {
     val c = OdTema.cores
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
         OdQuadroIcone(modo.icone, modo.cor(), 44.dp)
@@ -302,7 +314,15 @@ private fun CabecalhoLista(modo: Modo, paradas: List<Parada>, carros: Int, aoTro
                 modo.entrega -> "$n ${if (n == 1) "parada" else "paradas"}"
                 else -> "$n ${if (n == 1) "parada" else "paradas"} · ${pessoas(paradas.sumOf { it.pessoas })} · $carros ${if (carros == 1) "carro" else "carros"}"
             }
-            Text(resumo, style = OdTema.tipografia.bodySm, color = c.texto2)
+            // o resumo leva direto aos lugares por carro e ao número de carros, no fim da lista
+            if (n == 0 || !modo.comCarros) Text(resumo, style = OdTema.tipografia.bodySm, color = c.texto2)
+            else Row(
+                Modifier.odClicavel(aoAjustarCarros, rotulo = "Ajustar carros e lugares", linha = false).padding(vertical = OdEspacos.e1),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e1),
+            ) {
+                Text(resumo, Modifier.weight(1f, fill = false), style = OdTema.tipografia.bodySm, color = c.primaria.texto)
+                Icon(OdIcones.Seta, null, Modifier.size(14.dp), tint = c.primaria.texto)
+            }
         }
         OdBotao("Trocar", aoTrocar, tipo = OdTipoBotao.Terciario, icone = Icones.Trocar)
     }

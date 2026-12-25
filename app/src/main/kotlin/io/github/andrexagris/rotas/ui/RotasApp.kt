@@ -96,6 +96,7 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
                     TelaModo(
                         if (trocando) config.modo else null, toasts, barra,
                         aoVoltar = if (trocando) ({ escolhaModo = null }) else null,
+                        ultimo = modelo.ultimoModo,
                     ) { m -> modelo.mudarConfig(config.copy(modo = m)); escolhaModo = null }
                 } else if (ab != null) {
                     TelaInicio(

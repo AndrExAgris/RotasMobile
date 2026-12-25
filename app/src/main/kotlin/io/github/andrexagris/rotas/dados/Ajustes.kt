@@ -29,6 +29,8 @@ class Ajustes(contexto: Context) {
         get() = sp.getString("modo", null) ?: if (sp.getBoolean("entrega", false)) "entrega" else "partida"
         set(v) = sp.edit().putString("modo", v).apply()
 
+    val escolheuModo get() = sp.contains("modo") || sp.contains("entrega")
+
     fun exportar(): Map<String, Any> = mapOf("lotacaoPadrao" to lotacaoPadrao, "lotacao" to lotacao, "carros" to carros, "modo" to modo)
 
     fun importar(m: Map<String, Any?>) {
