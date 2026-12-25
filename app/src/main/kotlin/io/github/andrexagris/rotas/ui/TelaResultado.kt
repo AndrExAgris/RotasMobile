@@ -163,7 +163,10 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
             BotaoMapa(OdIcones.Voltar, "Voltar para a lista", aoVoltar, Modifier.align(Alignment.TopStart).padding(OdEspacos.e3))
             Row(Modifier.align(Alignment.TopEnd).padding(OdEspacos.e3), horizontalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
                 BotaoMapa(Icones.Enquadrar, "Enquadrar os trajetos", { enquadrar() })
-                BotaoMapa(Icones.Compartilhar, "Compartilhar o resumo", { compartilhar(contexto, resumo(aberta, calculo, sol)) })
+                BotaoMapa(
+                    Icones.Compartilhar, if (foco == null) "Compartilhar o resumo" else "Compartilhar o carro $foco",
+                    { compartilhar(contexto, resumo(aberta.salva.nome, calculo, sol, foco)) },
+                )
             }
         },
         cabecalho = {
@@ -370,22 +373,25 @@ private fun chaveDestino(carro: Int) = -carro.toLong()
 /** Endereço no formato para colar no Uber: "Rua X, 123 - Bairro, Cidade". */
 fun enderecoParaColar(aberta: CidadeAberta, p: Parada): String = "${p.endereco}, ${aberta.salva.nome}"
 
-private fun resumo(aberta: CidadeAberta, calculo: Calculo, s: Solucao): String = buildString {
-    appendLine("Rotas · ${aberta.salva.nome}")
-    appendLine("${calculo.modo.tituloPonto}: ${calculo.partida.titulo}")
-    for (r in s.rotas) {
+/**
+ * Texto para mandar no grupo: cada carro com as paradas em ordem, prontas para ler no WhatsApp. Com [carro], só ele
+ * (para mandar a quem vai naquele carro). Sem marcas de negrito, que apareceriam como asteriscos em outros apps.
+ */
+internal fun resumo(cidade: String, calculo: Calculo, s: Solucao, carro: Int? = null): String = buildString {
+    val modo = calculo.modo
+    fun nome(p: Parada) = if (p.nome.isNotBlank()) "${p.nome} (${p.endereco})" else p.endereco
+    val rotas = s.rotas.filter { carro == null || it.carro == carro }
+    appendLine(if (modo.entrega) "Entrega em $cidade" else if (modo.destino) "Caronas para ${calculo.partida.titulo}, $cidade" else "Caronas saindo de ${calculo.partida.titulo}, $cidade")
+    if (!modo.destino) appendLine("Partida: ${nome(calculo.partida)}")
+    for (r in rotas) {
+        val paradas = r.paradas.map { calculo.paradas[it] }
         appendLine()
-        appendLine(if (calculo.entrega) "Entrega (${Texto.distancia(r.metros)}):" else "Carro ${r.carro} (${Texto.distancia(r.metros)}):")
-        r.paradas.forEachIndexed { k, i ->
-            val p = calculo.paradas[i]
-            val nome = if (p.nome.isNotBlank()) "${p.nome} – ${p.endereco}" else p.endereco
-            appendLine("${k + 1}. $nome")
-        }
-        if (calculo.modo.destino) appendLine("→ ${calculo.partida.titulo}")
+        if (modo.comCarros) appendLine("Carro ${r.carro} · ${pessoas(paradas.sumOf { it.pessoas })} · ${Texto.distancia(r.metros)}")
+        paradas.forEachIndexed { k, p -> appendLine("${k + 1}. ${nome(p)}${if (modo.comCarros && p.pessoas > 1) " · ${pessoas(p.pessoas)}" else ""}") }
+        if (modo.destino) appendLine("Destino: ${nome(calculo.partida)}")
     }
-    appendLine()
-    append("Total: ${Texto.distancia(s.metros)}")
-}
+    if (rotas.size > 1 || modo.entrega) { appendLine(); append("Total: ${Texto.distancia(s.metros)}") }
+}.trimEnd()
 
 fun copiar(contexto: Context, texto: String, rotulo: String = "Endereço") {
     val cm = contexto.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
