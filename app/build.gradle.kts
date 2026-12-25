@@ -57,6 +57,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+    testOptions {
+        // Testes de tela sem emulador (Robolectric + Roborazzi).
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "1536m"
+            // ./gradlew :app:testDebugUnitTest --tests '*FotosTest' -Pfotos=/pasta grava uma imagem de cada tela.
+            // -PcidadePronta=/arquivo.rotas usa uma cidade preparada de verdade no lugar da inventada.
+            for (nome in listOf("fotos", "cidadePronta")) {
+                val v = (project.findProperty(nome) as String?).orEmpty()
+                it.inputs.property(nome, v)
+                it.systemProperty(nome, v)
+                if (nome == "fotos" && v.isNotEmpty()) it.systemProperty("roborazzi.test.record", "true")
+            }
+            it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+        }
+    }
 }
 
 kotlin { jvmToolchain(17) }
@@ -79,4 +96,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")
     testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

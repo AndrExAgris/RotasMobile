@@ -75,6 +75,7 @@ class CidadeRealTest {
         // a primeira rodada aquece a JVM; as metas valem para as seguintes
         assertTrue("cálculo de 10 paradas lento: $tempos", tempos.drop(1).all { it < 1000 })
         assertTrue("preparação lenta: $prep ms", prep < 120_000)
+        System.getProperty("rotas.saida")?.let { arquivo.copyTo(File(it), overwrite = true) }
         arquivo.delete()
     }
 }

@@ -13,6 +13,8 @@ dependencies {
 tasks.test {
     maxHeapSize = "3g"
     // Medição com uma cidade real: ./gradlew :nucleo:test -Drotas.cidade=/caminho/joinville.json
-    System.getProperty("rotas.cidade")?.let { systemProperty("rotas.cidade", it) }
+    // (com -Drotas.saida=/arquivo.rotas, guarda a cidade preparada, para os testes de tela)
+    for (nome in listOf("rotas.cidade", "rotas.saida")) System.getProperty(nome)?.let { systemProperty(nome, it) }
+    maxParallelForks = 2
     testLogging { events("failed"); showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

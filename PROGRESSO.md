@@ -1,0 +1,24 @@
+# Progresso: 15 ciclos de crítica e melhoria
+
+Início: 25/12/2026, 13:34 UTC (10:34 em Brasília). Para voltar ao que era: tag `pre-melhorias`.
+
+## Ponto de partida (Joinville real, na JVM do servidor)
+
+- Preparação 6433 ms, salvar 536 ms, carregar 210 ms, arquivo 2,07 MB.
+- 10 paradas, 3 carros: 67 a 93 ms. 15 paradas, 4 carros: 870 ms.
+- Testes do núcleo todos passando; não havia teste de tela.
+
+## Como verificar
+
+- `./gradlew :nucleo:test :app:testDebugUnitTest`
+- Imagens das telas: `./gradlew :app:testDebugUnitTest --tests '*FotosTest' -Pfotos=/pasta [-PcidadePronta=/arquivo.rotas]`
+- Medição com cidade real: `./gradlew :nucleo:test --tests '*CidadeRealTest*' -Drotas.cidade=/arquivo.json [-Drotas.saida=/arquivo.rotas]`
+
+## Plano dos ciclos
+
+1 algoritmo exato e nº de carros · 2 aproximação (mais de 15 paradas) · 3 preparar cidade · 4 arquivo da cidade · 5 busca de endereço ·
+6 nova parada e lugares salvos · 7 lista de paradas · 8 mapa: desempenho · 9 mapa: legibilidade · 10 modo, carros e lotação · 11 travas ·
+12 resultado e copiar endereços · 13 compartilhar · 14 configurações e backup · 15 folha, acessibilidade e telas pequenas
+
+## Ciclos
+
