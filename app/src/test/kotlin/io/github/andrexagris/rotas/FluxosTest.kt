@@ -87,4 +87,28 @@ class FluxosTest : BaseTelas() {
         foto("17-aviso")
         tocarAcao("Ajustar carros e lugares"); esperarTexto("Lugares por carro"); foto("18-carros")
     }
+
+    @Test fun travas() {
+        prepararCidade(); ajustes.modo = "partida"; ajustes.lotacao = 4; ajustes.carros = 2
+        gravar(listOf(parada(-1, "UDESC", 0.0, 900.0), parada(0, "A", 700.0, 500.0, trava = 3), parada(1, "B", -600.0, 300.0, ultima = true), parada(2, "C", 300.0, -300.0)))
+        abrir(); esperarTexto("travada num carro que não existe mais")
+        tocarAcao("Abrir ou recolher a lista"); tocarAcao("Parada 1: A"); esperarTexto("travada no carro 3")
+        foto("19-trava")
+        tocar("Fechar os detalhes", parte = true)
+        tocarAcao("Ajustar carros e lugares"); tocar("Soltar as 2 travas")
+        esperar("soltas") { paradas().none { it.trava > 0 || it.ultima } }
+        tocar("Desfazer")
+        esperar("de volta") { paradas().first { it.nome == "A" }.trava == 3 && paradas().first { it.nome == "B" }.ultima }
+    }
+
+    @Test fun travarNoResultadoRecalculaNaHora() {
+        prepararCidade(); ajustes.modo = "partida"; ajustes.lotacao = 4; ajustes.carros = 2
+        gravar(listOf(parada(-1, "UDESC", 0.0, 900.0), parada(0, "A", 700.0, 500.0), parada(1, "B", 800.0, 300.0), parada(2, "C", -900.0, -300.0)))
+        abrir(); tocar("Calcular"); esperarTexto("Distância total")
+        tocarAcao("Parada 1: B")
+        tocar("Travar como última parada", parte = true)
+        esperar("trava gravada") { paradas().count { it.ultima } == 1 }
+        esperarTexto("Travar como última parada")
+        assertTrue(!existe("Recalcular"))
+    }
 }

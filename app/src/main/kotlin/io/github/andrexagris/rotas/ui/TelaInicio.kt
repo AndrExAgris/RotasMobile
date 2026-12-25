@@ -247,8 +247,8 @@ fun TelaInicio(
                     "parada" -> {
                         val i = paradas.indexOf(p!!)
                         val sub = buildList {
-                            if (p.nome.isNotBlank()) add(p.endereco)
                             if (modo.comCarros && p.pessoas != 1) add(pessoas(p.pessoas))
+                            if (p.nome.isNotBlank()) add(p.endereco)
                         }.joinToString(" · ").ifBlank { null }
                         ItemTrajeto(
                             primeiro, ultimo, linha,
@@ -269,8 +269,13 @@ fun TelaInicio(
             }
         }
         if (paradas.isNotEmpty() && modo.comCarros) item("carros") { ControlesCarros(modelo, paradas) }
+        val travadas = paradas.count { (it.trava > 0 && modo.comCarros) || (it.ultima && !modo.destino) }
         if (paradas.isNotEmpty()) item("limpar") {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (travadas > 0) OdBotao(if (travadas == 1) "Soltar a trava" else "Soltar as $travadas travas", {
+                    val antes = modelo.destravarTodas()
+                    toasts.mostrar("Travas soltas.", acao = "Desfazer", aoAgir = { modelo.restaurarTravas(antes) })
+                }, tipo = OdTipoBotao.Terciario, icone = OdIcones.Cadeado)
                 OdBotao("Limpar paradas", { confirmarLimpar = true }, tipo = OdTipoBotao.Terciario, icone = OdIcones.Lixeira)
             }
         }
@@ -316,13 +321,10 @@ private fun CabecalhoLista(modo: Modo, paradas: List<Parada>, carros: Int, aoTro
             }
             // o resumo leva direto aos lugares por carro e ao número de carros, no fim da lista
             if (n == 0 || !modo.comCarros) Text(resumo, style = OdTema.tipografia.bodySm, color = c.texto2)
-            else Row(
-                Modifier.odClicavel(aoAjustarCarros, rotulo = "Ajustar carros e lugares", linha = false).padding(vertical = OdEspacos.e1),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e1),
-            ) {
-                Text(resumo, Modifier.weight(1f, fill = false), style = OdTema.tipografia.bodySm, color = c.primaria.texto)
-                Icon(OdIcones.Seta, null, Modifier.size(14.dp), tint = c.primaria.texto)
-            }
+            else Text(
+                resumo, Modifier.odClicavel(aoAjustarCarros, rotulo = "Ajustar carros e lugares", linha = false).padding(vertical = OdEspacos.e1),
+                style = OdTema.tipografia.bodySm, color = c.primaria.texto,
+            )
         }
         OdBotao("Trocar", aoTrocar, tipo = OdTipoBotao.Terciario, icone = Icones.Trocar)
     }
@@ -373,8 +375,9 @@ private fun DetalhesNoInicio(
         if (!p.partida && modo.comCarros) {
             Text(modo.pessoasNaParada(p.pessoas).replaceFirstChar { it.uppercase() }, style = OdTema.tipografia.bodyMd, color = OdTema.cores.texto2)
         }
-        if (!p.partida && (modo.comCarros || !modo.destino)) OdGrupoConfig("Travas") {
-            if (modo.comCarros) TravaNoCarro(p.trava, carros) { aoMudar(p.copy(trava = it)) }
+        if (!p.partida && ((modo.comCarros && (carros > 1 || p.trava > 0)) || !modo.destino)) OdGrupoConfig("Travas") {
+            // com um carro só não há o que escolher (a menos que a parada esteja presa num carro que não existe mais)
+            if (modo.comCarros && (carros > 1 || p.trava > 0)) TravaNoCarro(p.trava, carros) { aoMudar(p.copy(trava = it)) }
             if (!modo.destino) OdLinhaInterruptor(
                 "Travar como última parada", p.ultima, { aoMudar(p.copy(ultima = it)) },
                 descricao = "O carro que tiver esta parada termina nela", icone = Icones.Bandeira,
@@ -396,10 +399,12 @@ private fun DetalhesNoInicio(
 /** Escolha do carro em que a parada fica travada: Livre, 1, 2… */
 @Composable
 fun TravaNoCarro(trava: Int, carros: Int, aoMudar: (Int) -> Unit) {
-    if (carros <= 5) OdLinhaEmpilhada("Travar no carro", "A parada vai sempre nesse carro", icone = OdIcones.Cadeado) {
-        OdSegmentado(listOf(0 to "Livre") + (1..carros).map { it to "$it" }, trava.coerceAtMost(carros), aoMudar)
+    // travada num carro que não existe mais: mostra o número de verdade, e não outro
+    val ate = maxOf(carros, trava)
+    if (ate <= 5) OdLinhaEmpilhada("Travar no carro", "A parada vai sempre nesse carro", icone = OdIcones.Cadeado) {
+        OdSegmentado(listOf(0 to "Livre") + (1..ate).map { it to "$it" }, trava, aoMudar)
     } else OdLinhaContador(
-        "Travar no carro", trava, aoMudar, min = 0, max = carros, passoSegurar = 1, icone = OdIcones.Cadeado,
+        "Travar no carro", trava, aoMudar, min = 0, max = ate, passoSegurar = 1, icone = OdIcones.Cadeado,
         descricao = if (trava == 0) "Livre" else "Sempre no carro $trava",
     )
 }
@@ -426,7 +431,7 @@ private fun ControlesCarros(modelo: Modelo, paradas: List<Parada>) {
     val carros = modelo.carrosEmUso(paradas, cfg)
     Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
         OdTituloSecao("Carros")
-        OdGrupoConfig(null) {
+        OdGrupoConfig(null) { Column(Modifier.padding(horizontal = OdEspacos.e3, vertical = OdEspacos.e2), verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
             OdLinhaContador(
                 "Lugares por carro", cfg.lotacaoAtual, { modelo.mudarConfig(cfg.copy(lotacao = it)) }, min = 1, max = 20, passoSegurar = 1,
                 descricao = "${pessoas(total)} no total", icone = Icones.Pessoas,
@@ -435,6 +440,6 @@ private fun ControlesCarros(modelo: Modelo, paradas: List<Parada>) {
                 "Carros", carros, { v -> modelo.mudarConfig(cfg.copy(carrosManual = if (v == auto) 0 else v)) }, min = 1, max = paradas.size, passoSegurar = 1,
                 descricao = if (cfg.carrosManual == 0) "Calculado pela lotação" else "Escolhido por você (pela lotação: $auto)", icone = Icones.Carro,
             )
-        }
+        } }
     }
 }

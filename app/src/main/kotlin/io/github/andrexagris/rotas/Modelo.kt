@@ -426,9 +426,18 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         return erro
     }
 
-    fun destravarTodas() {
+    /** Solta todas as travas da lista e devolve as paradas como estavam, para o Desfazer. */
+    fun destravarTodas(): List<Parada> {
+        val antes = paradas.filter { it.trava != 0 || it.ultima }
+        viewModelScope.launch { banco.paradas().atualizarVarias(antes.map { it.copy(trava = 0, ultima = false) }); _calculo.value = null }
+        return antes
+    }
+
+    fun restaurarTravas(antes: List<Parada>) {
         viewModelScope.launch {
-            banco.paradas().atualizarVarias(banco.paradas().lista().filter { it.trava != 0 || it.ultima }.map { it.copy(trava = 0, ultima = false) })
+            val agora = banco.paradas().lista().associateBy { it.id }
+            banco.paradas().atualizarVarias(antes.mapNotNull { a -> agora[a.id]?.copy(trava = a.trava, ultima = a.ultima) })
+            _calculo.value = null
         }
     }
 
