@@ -41,13 +41,16 @@ object Overpass {
     }
 }
 
-/** Etapas da preparação, para a barra de progresso. */
-enum class EtapaPreparacao(val texto: String) {
-    Lendo("Lendo os dados baixados"),
-    Grafo("Montando o mapa das ruas"),
-    Conexoes("Conferindo as ligações entre as ruas"),
-    Bairros("Identificando os bairros"),
-    Enderecos("Organizando os endereços"),
+/** Etapas da preparação, para a barra de progresso. [inicio] e [fim]: a parte de cada uma no tempo total. */
+enum class EtapaPreparacao(val texto: String, val inicio: Float, val fim: Float) {
+    Lendo("Lendo os dados baixados", 0f, 0.5f),
+    Grafo("Montando o mapa das ruas", 0.5f, 0.6f),
+    Conexoes("Conferindo as ligações entre as ruas", 0.6f, 0.61f),
+    Bairros("Identificando os bairros", 0.61f, 0.65f),
+    Enderecos("Organizando os endereços", 0.65f, 0.9f);
+
+    /** Andamento do trabalho todo (0 a 1), com [fracao] desta etapa pronta: a barra só anda para a frente. */
+    fun geral(fracao: Float) = inicio + (fim - inicio) * fracao.coerceIn(0f, 1f)
 }
 
 fun interface ProgressoPreparacao {
@@ -225,7 +228,7 @@ object Preparacao {
         val hw = tags?.get("highway")
         when {
             tipo == "way" && hw != null && nos != null && nos.size >= 2 -> {
-                val tg = tags!!
+                val tg = tags
                 b.viaNos.add(nos)
                 b.viaClasse.add(classe(hw))
                 b.viaNome.add(tg["name"] ?: tg["ref"])
@@ -284,12 +287,15 @@ object Preparacao {
 
     private fun montar(nome: String, b: Bruto, centro: Ponto?, progresso: ProgressoPreparacao): Cidade {
         progresso.avisar(EtapaPreparacao.Grafo, 0f)
-        // Nós ordenados por id, para achar por busca binária.
-        val n = b.nTotal
-        val ordem = (0 until n).sortedBy { b.nId[it] }.toIntArray()
-        val ids = LongArray(n) { b.nId[ordem[it]] }
-        val lat = DoubleArray(n) { b.nLat[ordem[it]] }
-        val lon = DoubleArray(n) { b.nLon[ordem[it]] }
+        // Nós ordenados por id (sem repetição), para achar por busca binária.
+        val ids = b.nId.copyOf(b.nTotal).also { it.sort() }.let { o ->
+            var u = 0
+            for (i in o.indices) if (i == 0 || o[i] != o[i - 1]) o[u++] = o[i]
+            o.copyOf(u)
+        }
+        val n = ids.size
+        val lat = DoubleArray(n); val lon = DoubleArray(n)
+        for (i in 0 until b.nTotal) { val k = java.util.Arrays.binarySearch(ids, b.nId[i]); lat[k] = b.nLat[i]; lon[k] = b.nLon[i] }
         fun idx(id: Long): Int = java.util.Arrays.binarySearch(ids, id).let { if (it < 0) -1 else it }
 
         var somaLat = 0.0; var somaLon = 0.0
@@ -425,19 +431,44 @@ object Preparacao {
         )
 
         // Endereços: cada um vai para a rua de mesmo nome mais próxima (até 300 m).
-        val porNomeNorm = HashMap<String, MutableSet<Int>>()
-        for (i in nomes.indices) porNomeNorm.getOrPut(semEnd.nomesNormalizados[i]) { HashSet() }.add(i)
+        // Cada nome normalizado vira um número, para comparar rápido; o nome escrito se repete muito, então guarda o resultado.
+        val idNorm = HashMap<String, Int>()
+        val normDoNome = IntArray(nomes.size) { idNorm.getOrPut(semEnd.nomesNormalizados[it]) { idNorm.size } }
+        val normDaRua = HashMap<String, Int>()
+        // segmentos de cada nome, com a caixa de cada um: só olha os da rua certa, e só projeta os que podem estar mais perto
+        val segsDoNome = Array(idNorm.size) { IntArrayList(8) }
+        for (s in 0 until totalSeg) if (segNome[s] >= 0) segsDoNome[normDoNome[segNome[s]]].add(s)
+        val caixa = FloatArray(totalSeg * 4)
+        for (s in 0 until totalSeg) {
+            var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+            for (k in geoInicio[s] until geoInicio[s + 1]) { x0 = minOf(x0, geoX[k]); x1 = maxOf(x1, geoX[k]); y0 = minOf(y0, geoY[k]); y1 = maxOf(y1, geoY[k]) }
+            caixa[4 * s] = x0; caixa[4 * s + 1] = y0; caixa[4 * s + 2] = x1; caixa[4 * s + 3] = y1
+        }
+        val proj1 = Projetado()
+        fun segmentoMaisPerto(nome: Int, x: Float, y: Float, raio: Double): Int {
+            var melhor = -1; var d2 = raio * raio
+            val l = segsDoNome[nome]
+            for (k in 0 until l.size) {
+                val s = l[k]
+                val dx = maxOf(caixa[4 * s] - x, x - caixa[4 * s + 2], 0f).toDouble(); val dy = maxOf(caixa[4 * s + 1] - y, y - caixa[4 * s + 3], 0f).toDouble()
+                if (dx * dx + dy * dy > d2) continue
+                projetarNoSegmento(semEnd, s, x, y, proj1)
+                if (proj1.dist2 < d2) { d2 = proj1.dist2; melhor = s }
+            }
+            return melhor
+        }
         data class End(val rua: Int, val numero: Int, val texto: String, val x: Float, val y: Float)
         val ends = ArrayList<End>()
         val vistos = HashSet<String>()
         for (i in b.endRua.indices) {
             if (i % 5000 == 0) progresso.avisar(EtapaPreparacao.Enderecos, i.toFloat() / b.endRua.size)
-            val alvos = porNomeNorm[Texto.normalizar(b.endRua[i])] ?: continue
+            val alvo = normDaRua.getOrPut(b.endRua[i]) { idNorm[Texto.normalizar(b.endRua[i])] ?: -1 }
+            if (alvo < 0) continue
             val num = Texto.numeroCasa(b.endNumero[i]) ?: continue
             val x = proj.x(b.endLon[i]); val y = proj.y(b.endLat[i])
-            val e = Encaixador.encaixar(semEnd, x, y, 300f) { s -> segNome[s] in alvos } ?: continue
-            if (e.distancia > 300) continue
-            val rua = segRua[e.seg]
+            val seg = segmentoMaisPerto(alvo, x, y, 300.0)
+            if (seg < 0) continue
+            val rua = segRua[seg]
             // o mesmo número na mesma rua aparece às vezes duas vezes (prédio e entrada): fica o primeiro
             if (!vistos.add("$rua/${b.endNumero[i]}")) continue
             ends.add(End(rua, num, b.endNumero[i].trim(), x, y))
@@ -510,8 +541,8 @@ internal class UniaoBusca(n: Int) {
     fun unir(a: Int, b: Int) { val ra = raiz(a); val rb = raiz(b); if (ra != rb) pai[ra] = rb }
 }
 
-internal class IntArrayList {
-    private var a = IntArray(1024); var size = 0; private set
+internal class IntArrayList(capacidade: Int = 1024) {
+    private var a = IntArray(capacidade); var size = 0; private set
     fun add(v: Int) { if (size == a.size) a = a.copyOf(size * 2); a[size++] = v }
     operator fun get(i: Int) = a[i]
     fun toArray() = a.copyOf(size)

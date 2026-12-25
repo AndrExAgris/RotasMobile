@@ -3,8 +3,11 @@ package io.github.andrexagris.rotas.rede
 import io.github.andrexagris.rotas.BuildConfig
 import io.github.andrexagris.rotas.nucleo.AreaDownload
 import io.github.andrexagris.rotas.nucleo.Overpass
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -14,7 +17,6 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import java.net.UnknownHostException
-import kotlin.coroutines.coroutineContext
 
 /** Identifica o app para os servidores do OpenStreetMap, como pedem as políticas de uso. */
 val AGENTE = "Rotas/${BuildConfig.VERSION_NAME} (app Android; https://github.com/AndrExAgris/RotasMobile)"
@@ -36,6 +38,9 @@ object Nominatim {
     private const val URL_BUSCA = "https://nominatim.openstreetmap.org/search"
     private val tipos = setOf("city", "town", "village", "municipality", "county")
 
+    /** Só cidades: um estado inteiro seria um download enorme. O Distrito Federal é a exceção, porque é Brasília. */
+    fun ehCidade(tipo: String, nome: String) = tipo in tipos || (tipo == "state" && nome == "Distrito Federal")
+
     fun buscar(texto: String): List<Municipio> {
         val q = URLEncoder.encode(texto.trim(), "UTF-8")
         val url = "$URL_BUSCA?q=$q&countrycodes=br&format=jsonv2&addressdetails=1&limit=10&polygon_geojson=1&polygon_threshold=0.003&accept-language=pt-BR"
@@ -46,11 +51,13 @@ object Nominatim {
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             if (o.optString("osm_type") != "relation") continue
-            if (o.optString("addresstype") !in tipos && o.optString("type") != "administrative") continue
+            if (!ehCidade(o.optString("addresstype"), o.optString("name"))) continue
             val id = o.getLong("osm_id")
             if (!vistos.add(id)) continue
             val end = o.optJSONObject("address") ?: JSONObject()
             val nome = o.optString("name").ifBlank { o.optString("display_name").substringBefore(",") }
+            // o município e a sede dele às vezes vêm separados, com o mesmo nome: fica o primeiro
+            if (saida.any { it.nome == nome && it.estado == end.optString("state") }) continue
             val bb = o.getJSONArray("boundingbox")
             saida.add(
                 Municipio(
@@ -107,7 +114,7 @@ object DownloadOverpass {
      * Baixa os dados da área para [destino], numa consulta só. Em caso de servidor ocupado (429 ou 504), espera e
      * tenta de novo (no máximo 3 novas tentativas, com espera crescente), como pede a política de uso da Overpass.
      */
-    suspend fun baixar(area: AreaDownload, destino: File, aoAvancar: (EstadoDownload) -> Unit) {
+    suspend fun baixar(area: AreaDownload, destino: File, aoAvancar: (EstadoDownload) -> Unit): Unit = coroutineScope {
         val consulta = "data=" + URLEncoder.encode(Overpass.consulta(area), "UTF-8")
         val esperas = intArrayOf(30, 60, 120)
         var tentativa = 0
@@ -120,6 +127,8 @@ object DownloadOverpass {
                 connectTimeout = 20_000; readTimeout = 330_000
             }
             var espera = 0
+            // a leitura não percebe o cancelamento sozinha (o servidor pode levar minutos para responder): fecha a conexão
+            val vigia = launch { try { awaitCancellation() } finally { con.disconnect() } }
             try {
                 con.outputStream.use { it.write(consulta.toByteArray()) }
                 val codigo = con.responseCode
@@ -139,7 +148,7 @@ object DownloadOverpass {
                                 aoAvancar(EstadoDownload.Baixando(total))
                             }
                         }
-                        return
+                        return@coroutineScope
                     }
                     429, 502, 503, 504 -> espera = con.getHeaderField("Retry-After")?.toIntOrNull()?.coerceIn(10, 300) ?: esperas.getOrElse(tentativa) { 120 }
                     400 -> throw ErroRede("O servidor de mapas recusou o pedido. Tente escolher uma área menor.")
@@ -150,9 +159,10 @@ object DownloadOverpass {
             } catch (e: SocketTimeoutException) {
                 espera = esperas.getOrElse(tentativa) { 120 }
             } catch (e: IOException) {
+                coroutineContext.ensureActive() // cancelado pela pessoa: não é erro
                 throw ErroRede("O download foi interrompido. Confira a internet e tente de novo.")
             } finally {
-                con.disconnect()
+                vigia.cancel()
             }
             if (tentativa >= esperas.size) throw ErroRede("O servidor de mapas está ocupado. Tente de novo daqui a alguns minutos.")
             tentativa++

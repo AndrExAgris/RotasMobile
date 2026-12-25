@@ -23,9 +23,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -59,6 +61,9 @@ import kotlin.math.min
 fun TelaCidade(modelo: Modelo, toasts: OdToasts, primeira: Boolean, aoVoltar: () -> Unit) {
     var escolhido by remember { mutableStateOf<Municipio?>(null) }
     var area by remember { mutableStateOf(false) }
+    // a busca fica aqui para continuar na tela ao voltar da confirmação
+    var texto by rememberSaveable { mutableStateOf("") }
+    var resultados by remember { mutableStateOf<List<Municipio>?>(null) }
     BackHandler(enabled = escolhido != null || !primeira) {
         when {
             area -> area = false
@@ -74,7 +79,7 @@ fun TelaCidade(modelo: Modelo, toasts: OdToasts, primeira: Boolean, aoVoltar: ()
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                m == null -> BuscaMunicipio(modelo, primeira) { escolhido = it }
+                m == null -> BuscaMunicipio(modelo, primeira, texto, { texto = it }, resultados, { resultados = it }) { escolhido = it }
                 area -> EscolhaArea(m) { s, o, n, l -> modelo.preparar(modelo.pedidoArea(m, s, o, n, l)) }
                 else -> ConfirmarMunicipio(m, aoPreparar = { modelo.preparar(modelo.pedidoMunicipio(m)) }, aoArea = { area = true })
             }
@@ -83,9 +88,10 @@ fun TelaCidade(modelo: Modelo, toasts: OdToasts, primeira: Boolean, aoVoltar: ()
 }
 
 @Composable
-private fun BuscaMunicipio(modelo: Modelo, primeira: Boolean, aoEscolher: (Municipio) -> Unit) {
-    var texto by remember { mutableStateOf("") }
-    var resultados by remember { mutableStateOf<List<Municipio>?>(null) }
+private fun BuscaMunicipio(
+    modelo: Modelo, primeira: Boolean, texto: String, aoDigitar: (String) -> Unit,
+    resultados: List<Municipio>?, aoAchar: (List<Municipio>?) -> Unit, aoEscolher: (Municipio) -> Unit,
+) {
     var buscando by remember { mutableStateOf(false) }
     var erro by remember { mutableStateOf<String?>(null) }
     val escopo = rememberCoroutineScope()
@@ -93,7 +99,7 @@ private fun BuscaMunicipio(modelo: Modelo, primeira: Boolean, aoEscolher: (Munic
         if (texto.isBlank() || buscando) return
         escopo.launch {
             buscando = true; erro = null
-            try { resultados = modelo.buscarMunicipios(texto) } catch (e: ErroRede) { erro = e.message } catch (e: Exception) { erro = "Não foi possível buscar agora. Tente de novo." }
+            try { aoAchar(modelo.buscarMunicipios(texto)) } catch (e: ErroRede) { erro = e.message } catch (e: Exception) { erro = "Não foi possível buscar agora. Tente de novo." }
             buscando = false
         }
     }
@@ -102,7 +108,7 @@ private fun BuscaMunicipio(modelo: Modelo, primeira: Boolean, aoEscolher: (Munic
             Text("O Rotas diz em que ordem passar pelas paradas e como dividir o grupo entre os carros.", style = OdTema.tipografia.bodyLg)
             Text("Para começar, escolha a sua cidade. O mapa dela é baixado uma vez e depois tudo funciona sem internet.", style = OdTema.tipografia.bodyMdParagrafo, color = OdTema.cores.texto2)
         }
-        CampoTexto(texto, { texto = it }, "Cidade", exemplo = "Ex.: Joinville", icone = Icones.Busca, acao = ImeAction.Search, aoConfirmar = { buscar() }, erro = erro)
+        CampoTexto(texto, { aoDigitar(it); aoAchar(null); erro = null }, "Cidade", exemplo = "Ex.: Joinville", icone = Icones.Busca, acao = ImeAction.Search, aoConfirmar = { buscar() }, erro = erro)
         OdBotao("Buscar", { buscar() }, Modifier.fillMaxWidth(), OdTipoBotao.Primario, habilitado = texto.isNotBlank(), carregando = buscando)
         val r = resultados
         if (r != null && r.isEmpty()) OdAjuda("Nenhum município com esse nome no Brasil. Confira a grafia.")
@@ -191,7 +197,8 @@ fun TelaPreparo(preparo: Preparo, modelo: Modelo, toasts: OdToasts, aoDesistir: 
     BackHandler { if (preparo is Preparo.Erro) { modelo.fecharErroPreparo(); aoDesistir() } }
     OdTelaApp("Preparando ${preparo.nome}", toasts = toasts) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).padding(OdEspacos.e5),
+            // com a tela apagada o sistema pode interromper o preparo
+            Modifier.fillMaxSize().then(if (preparo is Preparo.Erro) Modifier else Modifier.keepScreenOn()).padding(padding).padding(OdEspacos.e5),
             verticalArrangement = Arrangement.spacedBy(OdEspacos.e4, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -209,10 +216,17 @@ fun TelaPreparo(preparo: Preparo, modelo: Modelo, toasts: OdToasts, aoDesistir: 
                         is Preparo.Processando -> preparo.etapa to preparo.fracao
                         else -> "" to null
                     }
+                    Text(
+                        if (preparo is Preparo.Processando) "Passo 2 de 2: montar a cidade" else "Passo 1 de 2: baixar o mapa",
+                        style = OdTema.tipografia.labelLg, color = OdTema.cores.primaria.texto,
+                    )
                     Text(texto, style = OdTema.tipografia.bodyLg, textAlign = TextAlign.Center)
                     if (fracao == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = OdTema.cores.primaria.cor, trackColor = OdTema.cores.superficieAlta)
                     else LinearProgressIndicator({ fracao }, Modifier.fillMaxWidth(), color = OdTema.cores.primaria.cor, trackColor = OdTema.cores.superficieAlta)
-                    OdAjuda("Mantenha o app aberto até terminar. O servidor pode levar um ou dois minutos para começar a enviar.")
+                    OdAjuda(
+                        if (preparo is Preparo.Processando) "Falta pouco. Mantenha o app aberto até terminar."
+                        else "Mantenha o app aberto até terminar. O servidor pode levar um ou dois minutos para começar a enviar.",
+                    )
                     OdBotao("Cancelar", { modelo.cancelarPreparo(); aoDesistir() }, tipo = OdTipoBotao.Terciario)
                 }
             }

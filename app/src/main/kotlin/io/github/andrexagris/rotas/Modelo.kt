@@ -31,6 +31,8 @@ import io.github.andrexagris.rotas.rede.Nominatim
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -107,6 +109,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     private val _preparo = MutableStateFlow<Preparo?>(null)
     val preparo = _preparo.asStateFlow()
     private var trabalhoPreparo: Job? = null
+    private var vezPreparo = 0
 
     private val _config = MutableStateFlow(lerConfig())
     val config = _config.asStateFlow()
@@ -165,64 +168,74 @@ class Modelo(app: Application) : AndroidViewModel(app) {
 
     fun preparar(p: PedidoPreparo) {
         if (trabalhoPreparo?.isActive == true) return
+        val vez = ++vezPreparo
+        // um preparo cancelado ainda pode terminar a etapa em que está: ele não mexe mais na tela
+        fun mostrar(estado: Preparo?) { if (vez == vezPreparo) _preparo.value = estado }
         trabalhoPreparo = viewModelScope.launch {
-            val bruto = File(getApplication<Application>().cacheDir, "download-overpass.json")
+            val bruto = File(getApplication<Application>().cacheDir, "download-overpass-$vez.json")
+            var arquivo: File? = null
             try {
-                _preparo.value = Preparo.Baixando(p.nome, 0f)
+                mostrar(Preparo.Baixando(p.nome, 0f))
                 withContext(Dispatchers.IO) {
                     DownloadOverpass.baixar(p.area, bruto) { e ->
-                        _preparo.value = when (e) {
-                            is EstadoDownload.Baixando -> Preparo.Baixando(p.nome, e.bytes / 1_000_000f)
-                            is EstadoDownload.Esperando -> Preparo.Esperando(p.nome, e.segundos, e.tentativa)
-                        }
+                        mostrar(
+                            when (e) {
+                                is EstadoDownload.Baixando -> Preparo.Baixando(p.nome, e.bytes / 1_000_000f)
+                                is EstadoDownload.Esperando -> Preparo.Esperando(p.nome, e.segundos, e.tentativa)
+                            },
+                        )
                     }
                 }
-                _preparo.value = Preparo.Processando(p.nome, "Lendo os dados baixados", 0f)
+                mostrar(Preparo.Processando(p.nome, "Lendo os dados baixados", 0f))
                 val nomeArquivo = "cidade-${System.currentTimeMillis()}.rotas"
-                val arquivo = File(pastaCidades, nomeArquivo)
+                val destino = File(pastaCidades, nomeArquivo).also { arquivo = it }
                 withContext(Dispatchers.Default) {
                     val cidade = bruto.bufferedReader(Charsets.UTF_8, 1 shl 16).use { r ->
                         Preparacao.preparar(p.nome, r, bruto.length(), Ponto(p.centroLat, p.centroLon)) { etapa, f ->
-                            _preparo.value = Preparo.Processando(p.nome, etapa.texto, f)
+                            ensureActive()
+                            mostrar(Preparo.Processando(p.nome, etapa.texto, etapa.geral(f)))
                         }
                     }
-                    _preparo.value = Preparo.Processando(p.nome, "Salvando o mapa", 1f)
-                    cidade.salvar(arquivo)
+                    mostrar(Preparo.Processando(p.nome, "Salvando o mapa", 0.95f))
+                    cidade.salvar(destino)
                 }
                 bruto.delete()
                 val nova = CidadeSalva(
                     id = p.substituir?.id ?: 0, nome = p.nome, descricao = p.descricao, relacao = p.relacao,
                     sul = p.sul, oeste = p.oeste, norte = p.norte, leste = p.leste, porArea = p.porArea,
-                    centroLat = p.centroLat, centroLon = p.centroLon, arquivo = nomeArquivo, bytes = arquivo.length(),
+                    centroLat = p.centroLat, centroLon = p.centroLon, arquivo = nomeArquivo, bytes = destino.length(),
                     preparadaEm = System.currentTimeMillis(),
                 )
-                val salva = if (p.substituir != null) {
-                    banco.cidades().atualizar(nova)
-                    File(pastaCidades, p.substituir.arquivo).delete()
-                    nova
-                } else nova.copy(id = banco.cidades().inserir(nova))
-                _preparo.value = null
+                // sem cancelamento no meio: o banco e o arquivo têm que mudar juntos, para a cidade nunca ficar sem mapa
+                val salva = withContext(NonCancellable) {
+                    if (p.substituir != null) banco.cidades().atualizar(nova)
+                    val id = if (p.substituir != null) nova.id else banco.cidades().inserir(nova)
+                    arquivo = null // já é da cidade salva
+                    p.substituir?.let { File(pastaCidades, it.arquivo).delete() }
+                    nova.copy(id = id)
+                }
+                mostrar(null)
                 _aberta.value = null
                 abrir(salva)
             } catch (e: CancellationException) {
-                bruto.delete()
-                _preparo.value = null
+                mostrar(null)
                 throw e
             } catch (e: ErroRede) {
-                _preparo.value = Preparo.Erro(p.nome, e.message ?: "Erro no download.", p)
+                mostrar(Preparo.Erro(p.nome, e.message ?: "Erro no download.", p))
             } catch (e: PreparacaoException) {
-                _preparo.value = Preparo.Erro(p.nome, e.message ?: "Erro ao preparar a cidade.", p)
+                mostrar(Preparo.Erro(p.nome, e.message ?: "Erro ao preparar a cidade.", p))
             } catch (e: OutOfMemoryError) {
-                _preparo.value = Preparo.Erro(p.nome, "A área é grande demais para este celular. Use \"Escolher área no mapa\" com uma região menor.", p)
+                mostrar(Preparo.Erro(p.nome, "A área é grande demais para este celular. Use \"Escolher área no mapa\" com uma região menor.", p))
             } catch (e: Exception) {
-                _preparo.value = Preparo.Erro(p.nome, "Não foi possível preparar a cidade (${e.javaClass.simpleName}). Tente de novo.", p)
+                mostrar(Preparo.Erro(p.nome, "Não foi possível preparar a cidade (${e.javaClass.simpleName}). Tente de novo.", p))
             } finally {
                 bruto.delete()
+                arquivo?.delete()
             }
         }
     }
 
-    fun cancelarPreparo() { trabalhoPreparo?.cancel(); _preparo.value = null }
+    fun cancelarPreparo() { vezPreparo++; trabalhoPreparo?.cancel(); _preparo.value = null }
     fun fecharErroPreparo() { if (_preparo.value is Preparo.Erro) _preparo.value = null }
 
     fun apagarCidade(c: CidadeSalva) {
