@@ -248,7 +248,7 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
                         )
                         if (!modo.destino) OdLinhaInterruptor(
                             "Travar como última parada", eu.ultima, { mudarTravas(sel, ultima = it) },
-                            descricao = if (calculo.volta) "É a última antes de voltar à partida" else "O carro que tiver esta parada termina nela", icone = Icones.Bandeira,
+                            descricao = if (calculo.volta) "É a última antes de voltar à partida" else if (modo.entrega) "A entrega termina nela" else "O carro que tiver esta parada termina nela", icone = Icones.Bandeira,
                         )
                     }
                     Text("Ao travar ou destravar, o cálculo é refeito na hora" + if (feita != null) ", e a sua ordem dá lugar à calculada." else ".", style = OdTema.tipografia.bodySm, color = c.texto3)

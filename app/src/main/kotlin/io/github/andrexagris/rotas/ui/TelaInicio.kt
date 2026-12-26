@@ -405,7 +405,7 @@ private fun DetalhesNoInicio(
             }
             if (!modo.destino) OdLinhaInterruptor(
                 "Travar como última parada", p.ultima, { aoMudar(p.copy(ultima = it)) },
-                descricao = if (config.volta) "É a última antes de voltar à partida" else "O carro que tiver esta parada termina nela", icone = Icones.Bandeira,
+                descricao = if (config.volta) "É a última antes de voltar à partida" else if (modo.entrega) "A entrega termina nela" else "O carro que tiver esta parada termina nela", icone = Icones.Bandeira,
             )
         }
         OdGrupoConfig(null) {

@@ -64,5 +64,17 @@ Ponto de volta: tag local `antes-rodada-dez-2026` (e566e2d, versão 0.3.0). Open
 - [x] Grupos salvos
 - [x] Colar lista de endereços
 - [x] Preparo em segundo plano e servidor reserva
-- [ ] Rodadas 1 a 5
+- [ ] Rodadas 1 a 5 (detalhes abaixo)
 - [ ] Entrega 0.4.0
+
+## Rodadas de autocrítica
+
+### Rodada 1: pedido e regras
+
+Conferido item por item com o pedido. Contas: volta, posições, última parada e destino batem com a força bruta (testes do núcleo); no app, volta, limite de 9 paradas, partes que se emendam e km a mais conferidos por teste de tela. Achado e corrigido:
+
+- Na volta, o endereço da partida só era copiado pelo botão de baixo; a linha da volta ganhou o próprio botão de copiar.
+- Na Entrega, a trava de última falava em "o carro que tiver esta parada"; agora diz "A entrega termina nela".
+- Se o preparo da primeira cidade começasse sem a tela dele aberta, aparecia a tela de boas-vindas no lugar do andamento.
+- Com uma parada só, o grupo "Travas" aparecia vazio no mesmo destino.
+- Diferente do pedido: a ordem manual arrasta dentro do mesmo carro. Trocar de carro continua pela trava de carro.
