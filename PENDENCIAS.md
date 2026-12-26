@@ -6,7 +6,7 @@ Itens adiados e ideias para depois.
 
 - **Mapa vetorial** (`app/.../mapa/`): mapa desenhado no Canvas a partir das ruas, com arrastar, zoom com os dedos, nomes das ruas, marcadores numerados e trajetos coloridos. Feito no app seguindo as cores e medidas do Open Design.
 - **Campo de texto**: o Open Design 2.2.0 não tem campo de texto. O app usa o `OutlinedTextField` do Material 3 com as cores do Open Design (`CampoTexto`, em `ui/Comum.kt`).
-- **Ícones**: os ícones de rua/mapa (pino, busca, localização, carro, rota, bandeira, cadeado aberto, mão, retângulo etc.) foram desenhados no app (`ui/Icones.kt`), no mesmo traço Tabler, porque a função de ícones do Open Design é privada.
+- **Ícones**: os ícones de rua/mapa (pino, busca, localização, carro, rota, bandeira, mão, retângulo etc.) foram desenhados no app (`ui/Icones.kt`), no mesmo traço Tabler, porque a função de ícones do Open Design é privada.
 - **Folha arrastável** (`ui/Folha.kt`, `TelaMapaFolha`): mapa em tela cheia com uma folha embaixo que se arrasta entre três alturas, cabeçalho e rodapé fixos (o botão principal sempre visível), rolagem encadeada com o arrastar.
 - **Marcador numerado** (`NumeroParada` em `ui/Folha.kt` e o desenho em `mapa/Mapa.kt`): círculo com número grande, na cor do carro, com selo de trava ou de última parada; o ponto de partida/destino é um quadrado com letra.
 - **Lista em forma de trajeto** (`ItemTrajeto` em `ui/Folha.kt`): os números ligados por uma linha vertical, com o início ou o fim em destaque.

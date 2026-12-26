@@ -136,7 +136,6 @@ interface LugarDao {
     @Insert suspend fun inserirVarios(l: List<Lugar>)
     @Update suspend fun atualizar(l: Lugar)
     @Delete suspend fun apagar(l: Lugar)
-    @Query("DELETE FROM lugar") suspend fun apagarTodos()
 }
 
 @Dao

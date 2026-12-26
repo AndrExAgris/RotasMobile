@@ -57,7 +57,8 @@ abstract class BaseTelas {
     private fun fecharInstancia() {
         Preparador.recomecar()
         val campo = Banco::class.java.getDeclaredField("instancia").apply { isAccessible = true }
-        (campo.get(null) as Banco?)?.close()
+        // sem close(): uma leitura já cancelada ainda pode estar terminando em outra linha, e fechar o banco a derrubaria.
+        // Cada teste tem a sua pasta, então o banco anterior não atrapalha o seguinte.
         campo.set(null, null)
         // a fábrica de ViewModel do AndroidX guarda o Application do primeiro teste: recomeça a cada um
         val fabrica = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java
@@ -74,7 +75,7 @@ abstract class BaseTelas {
         runBlocking { banco.lugares().lista() } // abre o banco antes da tela
     }
     @After fun fecharBanco() {
-        // para o que o app ainda estava fazendo antes de fechar o banco
+        // para o que o app ainda estava fazendo antes de largar o banco
         tela.runOnIdle { tela.activity.viewModelStore.clear() }
         Thread.sleep(60); tela.waitForIdle()
         fecharInstancia()
@@ -193,7 +194,7 @@ object CidadeInventada {
 
     private val nomes = listOf("Quinze de Novembro", "das Palmeiras", "João Colin", "Blumenau", "Dona Francisca", "Getúlio Vargas", "São Paulo", "do Príncipe")
 
-    private fun json(): String {
+    fun json(): String {
         val e = ArrayList<String>()
         fun id(i: Int, j: Int) = 1L + i * N + j
         fun lat(i: Int) = LAT + (i - N / 2) * PASSO

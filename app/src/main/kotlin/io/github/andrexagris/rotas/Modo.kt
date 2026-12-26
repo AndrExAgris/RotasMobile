@@ -40,8 +40,6 @@ enum class Modo(val chave: String) {
     }
     val botaoEscolherPonto get() = if (destino) "Escolher o destino" else "Escolher ponto de partida"
     val usarComoPonto get() = if (destino) "Usar como destino" else "Usar como partida"
-    val pontoDefinido get() = if (destino) "Destino definido." else "Ponto de partida definido."
-    val faltaPonto get() = if (destino) "Falta escolher o destino." else "Falta escolher o ponto de partida."
     /** "a partida" ou "o destino", no meio de frases. */
     val oPonto get() = if (destino) "o destino" else "a partida"
 

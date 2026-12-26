@@ -64,7 +64,7 @@ Ponto de volta: tag local `antes-rodada-dez-2026` (e566e2d, versão 0.3.0). Open
 - [x] Grupos salvos
 - [x] Colar lista de endereços
 - [x] Preparo em segundo plano e servidor reserva
-- [ ] Rodadas 1 a 5 (detalhes abaixo)
+- [x] Rodadas 1 a 5 (detalhes abaixo)
 - [ ] Entrega 0.4.0
 
 ## Rodadas de autocrítica
@@ -109,3 +109,11 @@ Medido no servidor, com outros programas rodando (serve para comparar, não é o
 - Com letra grande, a diferença em km ficava espremida ao lado do botão: agora fica em cima dele (visto na rodada 3, corrigido aqui).
 - Preparo: a memória é a mesma de antes, e o processador só fica acordado enquanto o preparo dura (limite de 45 minutos). Nada roda com o app parado.
 - APK de release: 3.659.843 → uns 3.718.000 bytes (+1,6%).
+
+### Rodada 5: revisão final
+
+- Teste novo de uma pessoa que acabou de instalar: prepara a cidade, escolhe a Entrega e a partida, cola quatro endereços, liga a volta, salva o grupo, calcula e copia tudo até o fim.
+- Código sem uso apagado (cinco funções e um ícone de rodadas antigas).
+- README, CLAUDE.md, PLANO.md, PENDENCIAS.md, notas da versão e tela Sobre relidos: servidores com os links das políticas, o que sai do celular e quando.
+- Sem travessão nos textos; lint sem erros.
+- Um teste falhava às vezes ao encerrar (o banco era fechado com uma leitura ainda terminando): corrigido no encerramento dos testes, sem mudança no app.

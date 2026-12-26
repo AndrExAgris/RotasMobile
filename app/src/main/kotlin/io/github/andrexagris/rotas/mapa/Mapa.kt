@@ -116,12 +116,6 @@ class CameraMapa : Vista {
         versao++
     }
 
-    fun centralizar(x: Float, y: Float, escalaMinima: Float? = null) {
-        cx = x; cy = y
-        if (escalaMinima != null && escala < escalaMinima) escala = escalaMinima
-        versao++
-    }
-
     internal fun tamanho(w: Int, h: Int) {
         largura = w; altura = h
         pendente?.let { pendente = null; enquadrar(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7]) }

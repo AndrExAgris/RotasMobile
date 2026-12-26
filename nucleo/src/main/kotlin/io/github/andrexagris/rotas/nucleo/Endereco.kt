@@ -259,8 +259,6 @@ class BuscaEndereco(private val c: Cidade) {
         return c.segBairro[e.seg].takeIf { it >= 0 }?.let { c.bairros[it] }
     }
 
-    fun bairrosDaRua(rua: Int): List<String> = c.ruaBairros[rua].map { c.bairros[it] }
-
     // ---------- Linha da rua ----------
 
     /**
