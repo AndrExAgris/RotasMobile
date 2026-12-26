@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +65,12 @@ fun ListaArrastavel(n: Int, folha: EstadoFolha, lista: LazyListState, aoMover: (
     val beirada = with(LocalDensity.current) { 32.dp.toPx() }
 
     fun limitar(v: Float): Float { val i = de ?: return 0f; val acima = alturas.take(i).sum(); return v.coerceIn(-acima.toFloat(), (alturas.sum() - acima - alturas[i]).toFloat()) }
-    val para = de?.let { destinoDoArrasto(alturas, it, limitar(dy)) }
+    // lido só ao desenhar: arrastar move as linhas prontas, sem refazer a lista a cada quadro
+    val para by remember(n) { derivedStateOf { de?.let { destinoDoArrasto(alturas, it, limitar(dy)) } } }
+    fun desvio(i: Int): Float {
+        val d = de ?: return 0f; val p = para ?: return 0f
+        return when (i) { d -> limitar(dy); in p until d -> alturas[d].toFloat(); in d + 1..p -> -alturas[d].toFloat(); else -> 0f }
+    }
 
     LaunchedEffect(de) {
         val i = de ?: return@LaunchedEffect
@@ -84,13 +90,6 @@ fun ListaArrastavel(n: Int, folha: EstadoFolha, lista: LazyListState, aoMover: (
     Column(Modifier.onGloballyPositioned { topoNaTela = it.positionInWindow().y }) {
         for (i in 0 until n) {
             val meu = de == i
-            val desvio = when {
-                meu -> limitar(dy)
-                de == null || para == null -> 0f
-                i in para until de!! -> alturas[de!!].toFloat()
-                i > de!! && i <= para -> -alturas[de!!].toFloat()
-                else -> 0f
-            }
             val acoes = buildList {
                 if (i > 0) add(CustomAccessibilityAction("Mover para cima") { mover(i, i - 1); true })
                 if (i < n - 1) add(CustomAccessibilityAction("Mover para baixo") { mover(i, i + 1); true })
@@ -98,7 +97,7 @@ fun ListaArrastavel(n: Int, folha: EstadoFolha, lista: LazyListState, aoMover: (
             val arrastar = if (n < 2) Modifier else Modifier
                 .onSizeChanged { alturas[i] = it.height }
                 .zIndex(if (meu) 1f else 0f)
-                .graphicsLayer { translationY = desvio }
+                .graphicsLayer { translationY = desvio(i) }
                 .then(if (meu) Modifier.shadow(8.dp, RoundedCornerShape(OdRaios.controle)).background(fundo, RoundedCornerShape(OdRaios.controle)) else Modifier)
                 .pointerInput(n, i) {
                     detectDragGesturesAfterLongPress(

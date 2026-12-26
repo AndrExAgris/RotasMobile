@@ -155,6 +155,17 @@ class RotaTest : BaseTelas() {
         abrir(); esperarTexto("Distância total"); assertTrue(!existe("Sua ordem"))
     }
 
+    /** Mover uma parada responde na hora, mesmo com a lista cheia (roda na linha principal). */
+    @Test fun moverERapidoComALista40() {
+        prepararCidade(); ajustes.modo = "entrega"; ajustes.voltar = true
+        gravar(listOf(parada(-1, "Loja", 0.0, 0.0)) + (0 until 40).map { parada(it, "P$it", (it * 733 % 5000) - 2500.0, (it * 421 % 4200) - 2100.0) })
+        val m = Modelo(app); esperar("cidade") { m.aberta.value != null && m.paradas.size == 40 }
+        val calculo = runBlocking { val t = System.nanoTime(); m.calcular(); (System.nanoTime() - t) / 1e6 }
+        val tempos = (1..10).map { val t = System.nanoTime(); m.moverParada(1, it, 39 - it); (System.nanoTime() - t) / 1e6 }.sorted()
+        println("40 paradas: calcular ${"%.0f".format(calculo)} ms; mover ${"%.1f".format(tempos[5])} ms (pior ${"%.1f".format(tempos.last())})")
+        assertTrue("$tempos", tempos[5] < 300)
+    }
+
     @Test fun travaImpedeAOrdemManual() {
         entrega(4) { if (it.nome == "P3") it.copy(posicao = 1) else it }; calcular()
         val m = SemanticsMatcher("primeira") { n -> n.config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label } == listOf("Mover para baixo") }

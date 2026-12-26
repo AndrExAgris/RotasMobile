@@ -98,3 +98,14 @@ Vistas em imagem as telas novas e as alteradas no tamanho do A24, em 320 x 640 d
 - "Passo 1 de 2" desalinhado com letra grande.
 - O leitor de tela não dizia o efeito de mover uma parada: agora anuncia "Sua ordem" e a diferença em km.
 - Fica como está: com letra muito grande, "2ª +300 m" perde o "m" no seletor (componente do Open Design).
+
+### Rodada 4: desempenho
+
+Medido no servidor, com outros programas rodando (serve para comparar, não é o tempo do celular):
+
+- Posições travadas com 40 paradas era o caso mais lento: 2,0 a 2,3 s → 1,0 a 1,2 s, com a mesma distância final (42,7 e 51,9 km). Sem travas de posição: 15 paradas em 43 a 132 ms; 40 paradas em 66 a 654 ms.
+- Mover uma parada à mão com 40 paradas na Joinville real: 6 ms na linha principal.
+- Arrastar refazia a lista inteira a cada quadro: agora só move as linhas já prontas.
+- Com letra grande, a diferença em km ficava espremida ao lado do botão: agora fica em cima dele (visto na rodada 3, corrigido aqui).
+- Preparo: a memória é a mesma de antes, e o processador só fica acordado enquanto o preparo dura (limite de 45 minutos). Nada roda com o app parado.
+- APK de release: 3.659.843 → uns 3.718.000 bytes (+1,6%).

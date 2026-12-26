@@ -339,12 +339,17 @@ private fun CabecalhoResultado(calculo: Calculo, sol: Solucao, solucoes: List<So
                 modifier = Modifier.weight(1f).padding(bottom = 4.dp),
             )
         }
-        if (manual) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
-            Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
-                Text("Sua ordem", style = OdTema.tipografia.uiMedio, color = c.primaria.texto)
-                Text(OrdemManual.diferenca(sol.metros, solucoes[0].metros), style = OdTema.tipografia.bodySm, color = c.texto)
+        if (manual) {
+            val texto = @Composable { m: Modifier ->
+                Column(m.semantics { liveRegion = LiveRegionMode.Polite }) {
+                    Text("Sua ordem", style = OdTema.tipografia.uiMedio, color = c.primaria.texto)
+                    Text(OrdemManual.diferenca(sol.metros, solucoes[0].metros), style = OdTema.tipografia.bodySm, color = c.texto)
+                }
             }
-            OdBotao("Voltar à melhor", aoMelhor, Modifier.semantics { contentDescription = "Voltar à melhor ordem" }, icone = OdIcones.Restaurar)
+            val botao = @Composable { m: Modifier -> OdBotao("Voltar à melhor", aoMelhor, m.semantics { contentDescription = "Voltar à melhor ordem" }, icone = OdIcones.Restaurar) }
+            // com letra grande não cabem lado a lado
+            if (LocalDensity.current.fontScale > 1.15f) { texto(Modifier); botao(Modifier.fillMaxWidth()) }
+            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e2)) { texto(Modifier.weight(1f)); botao(Modifier) }
         } else if (solucoes.size > 1) OdSegmentado(
             solucoes.indices.map { i -> i to if (i == 0) "Melhor" else "${i + 1}ª +${Texto.distancia(solucoes[i].metros - solucoes[0].metros)}" },
             alt, aoEscolher,
