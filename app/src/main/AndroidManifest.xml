@@ -3,9 +3,20 @@
 
     <!-- Usada só para buscar a cidade e baixar o mapa dela uma vez. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Preparar a cidade com o app em segundo plano ou a tela apagada, com uma notificação de andamento. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Pedida só ao preparar uma cidade; sem ela, o preparo funciona do mesmo jeito, sem a notificação. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Pedidas só quando a pessoa toca em "Minha localização". -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- Saber se o Google Maps está instalado: o link aceita mais paradas no app do que no navegador. -->
+    <queries>
+        <package android:name="com.google.android.apps.maps" />
+    </queries>
 
     <application
         android:name=".RotasApplication"
@@ -24,5 +35,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".ServicoPreparo"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

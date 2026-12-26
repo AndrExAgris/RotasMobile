@@ -19,4 +19,7 @@ class MainActivity : ComponentActivity() {
             OpenDesignTema(prefs) { RotasApp(prefs, aoMudarAparencia = { prefs = it }) }
         }
     }
+
+    override fun onStart() { super.onStart(); Preparador.de(this).naFrente = true; Avisos.limparFim(this) }
+    override fun onStop() { Preparador.de(this).naFrente = false; super.onStop() }
 }
