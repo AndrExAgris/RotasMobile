@@ -56,13 +56,13 @@ Ponto de volta: tag local `antes-rodada-dez-2026` (e566e2d, versão 0.3.0). Open
 ## Itens
 
 - [x] Núcleo: volta à partida, posição travada (exato e aproximado), avisos de travas incompatíveis, ordem manual, links, leitura da lista colada. Conferido contra força bruta.
-- [ ] Banco versão 3 (posição travada, grupos), backup versão 2
-- [ ] Voltar ao ponto de partida (Entrega) nas telas
-- [ ] Posição travada nas telas
-- [ ] Ordem manual (arrastar)
-- [ ] Google Maps e Uber
-- [ ] Grupos salvos
-- [ ] Colar lista de endereços
-- [ ] Preparo em segundo plano e servidor reserva
+- [x] Banco versão 3 (posição travada, grupos), backup versão 2
+- [x] Voltar ao ponto de partida (Entrega) nas telas
+- [x] Posição travada nas telas
+- [x] Ordem manual (arrastar)
+- [x] Google Maps e Uber
+- [x] Grupos salvos
+- [x] Colar lista de endereços
+- [x] Preparo em segundo plano e servidor reserva
 - [ ] Rodadas 1 a 5
 - [ ] Entrega 0.4.0

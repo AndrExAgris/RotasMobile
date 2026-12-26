@@ -28,7 +28,7 @@ Para trocar um nome, basta mudar esta lista antes de começar.
 - Kotlin com Jetpack Compose e Room para os dados salvos. Mesmas versões de JDK, Gradle, Android SDK e minSdk do KitFerramentasMobile.
 - Precisa rodar no Galaxy S20 FE e no Galaxy A24.
 - Tudo em português do Brasil, valores no formato R$ 1.234,56 e datas em dd/mm/aaaa.
-- Sem conta, sem anúncios e sem coleta de dados. Dos três apps, só o Rotas tem permissão de internet, usada apenas para baixar o mapa da cidade.
+- Sem conta, sem anúncios e sem coleta de dados. Dos três apps, só o Rotas tem permissão de internet, usada apenas para baixar o mapa da cidade. Desde a 0.4.0, a rota também abre no Google Maps e no Uber, quando a pessoa toca no botão.
 - Toda lógica de cálculo tem testes unitários.
 
 ### Open Design
@@ -110,7 +110,7 @@ Depois de preparada a cidade, tudo funciona offline.
 - Lotação padrão de 4 passageiros por carro, editável.
 - Número de carros calculado pelo total de pessoas dividido pela lotação (arredondado para cima), editável.
 - **Modo Entrega:** um carro só, sem limite de lotação.
-- Não há volta ao ponto de partida. O objetivo é a menor distância total somada de todos os carros, que é o que mais pesa no preço. Trânsito e tempo não entram.
+- No modo Entrega, a volta ao ponto de partida é opcional (desde a 0.4.0) e entra na conta; nos outros modos não há volta. O objetivo é a menor distância total somada de todos os carros, que é o que mais pesa no preço. Trânsito e tempo não entram.
 
 ### Algoritmo
 

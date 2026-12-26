@@ -50,4 +50,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" "Rotas-${GITHUB_REF_NAME}.apk" \
             --title "Rotas ${GITHUB_REF_NAME#v}" \
-            --notes "APK assinado do Rotas ${GITHUB_REF_NAME#v}. Instale pelo Obtainium com a URL deste repositório."
+            --notes-file "notas/${GITHUB_REF_NAME}.md"

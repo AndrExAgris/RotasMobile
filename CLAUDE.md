@@ -16,5 +16,10 @@ No início de qualquer tarefa, antes do que foi pedido:
 
 - `nucleo/`: lógica pura em Kotlin/JVM (leitura do OpenStreetMap, grafo, endereços, Dijkstra, Held-Karp, divisão em carros), com testes: `./gradlew :nucleo:test`.
 - `app/`: o app Android (telas, mapa desenhado no Canvas, Room).
+- Preparo da cidade: `Preparador.kt` (um por processo, fora das telas) baixa e monta; `ServicoPreparo.kt` só mantém o app vivo e mostra a notificação. Nos testes, troque `Preparador.baixar` para não usar a internet.
+- Servidores do mapa: `rede/Rede.kt` (`SERVIDORES`), o principal e a reserva, com as políticas de uso de cada um. Uma consulta por cidade, com User-Agent que identifica o app.
+- Banco: versão 3. Toda mudança de tabela precisa de migração em `dados/Banco.kt` e de caso novo no `MigracaoTest`. O backup está na versão 2, e os da versão 1 precisam continuar abrindo (`BackupTest`).
+- Testes de tela sem emulador (Robolectric): `./gradlew :app:testDebugUnitTest`; com `-Pfotos=/pasta`, grava uma imagem de cada tela.
+- Notas da versão: `notas/vX.Y.Z.md`, usadas no texto do release.
 - Release: enviar uma tag `vX.Y.Z` gera o APK assinado no GitHub Actions (`.github/workflows/release.yml`). Suba `versionCode` e `versionName` em `app/build.gradle.kts` antes.
 - Chave de assinatura (temporária, fase de testes): `~/ChavesApps/RotasMobile/`, nunca no repositório.
