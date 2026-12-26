@@ -23,6 +23,12 @@ import io.github.andrexagris.rotas.dados.GrupoSalvo
 import io.github.andrexagris.rotas.dados.Parada
 import io.github.andrexagris.rotas.nucleo.Otimizador
 
+/** Os nomes das primeiras paradas: a lista toda de um grupo grande empurraria as ações para fora da tela. */
+fun nomesDoGrupo(g: GrupoSalvo, max: Int = 4): String {
+    val nomes = g.paradas.map { it.titulo }
+    return if (nomes.size <= max + 1) nomes.joinToString(", ") else "${nomes.take(max).joinToString(", ")} e mais ${nomes.size - max}"
+}
+
 fun resumoGrupo(g: GrupoSalvo) = "${paradas(g.soltas.size)} · ${pessoas(g.pessoas)}"
 
 /** Guardar as paradas da lista como um grupo. Com o nome de um que já existe, avisa que vai trocar as paradas dele. */

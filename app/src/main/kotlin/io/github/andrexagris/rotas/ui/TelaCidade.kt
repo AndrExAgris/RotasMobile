@@ -229,7 +229,7 @@ fun TelaPreparo(preparo: Preparo, modelo: Modelo, toasts: OdToasts, podeSair: Bo
             val fracao = preparo.parte
             Text(
                 if (preparo is Preparo.Processando) "Passo 2 de 2: montar a cidade" else "Passo 1 de 2: baixar o mapa",
-                style = OdTema.tipografia.labelLg, color = OdTema.cores.primaria.texto,
+                style = OdTema.tipografia.labelLg, color = OdTema.cores.primaria.texto, textAlign = TextAlign.Center,
             )
             Text(preparo.texto, style = OdTema.tipografia.bodyLg, textAlign = TextAlign.Center)
             if (fracao == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = OdTema.cores.primaria.cor, trackColor = OdTema.cores.superficieAlta)

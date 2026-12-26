@@ -93,7 +93,7 @@ fun TelaLugares(modelo: Modelo, temCidade: Boolean, toasts: OdToasts, barra: @Co
     }
 
     folhaGrupo?.let { g ->
-        OdFolhaInferior({ folhaGrupo = null }, titulo = g.nome, descricao = g.paradas.joinToString(", ") { it.titulo }) {
+        OdFolhaInferior({ folhaGrupo = null }, titulo = g.nome, descricao = nomesDoGrupo(g)) {
             OdItemFolha("Usar na lista", OdIcones.Somar) { folhaGrupo = null; usar = g }
             OdItemFolha("Renomear", Icones.Lapis) { folhaGrupo = null; renomearGrupo = g }
             OdItemFolha("Apagar", OdIcones.Lixeira) {

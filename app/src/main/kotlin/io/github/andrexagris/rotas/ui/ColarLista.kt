@@ -140,8 +140,8 @@ private fun PassoTexto(texto: String, aoMudar: (String) -> Unit, procurando: Boo
     Column(Modifier.fillMaxSize().imePadding()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(OdEspacos.e4), verticalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
             Text("Um endereço por linha, com rua e número. O bairro ajuda quando há ruas com o mesmo nome.", style = OdTema.tipografia.bodyMdParagrafo, color = OdTema.cores.texto2)
-            CampoTexto(texto, aoMudar, "Endereços", exemplo = "Rua Blumenau, 500\nRua São Paulo, 1200 - Floresta", linhas = 6)
             OdBotao("Colar", ::colar, Modifier.fillMaxWidth(), icone = Icones.Lista)
+            CampoTexto(texto, aoMudar, "Endereços", exemplo = "Rua Blumenau, 500\nRua São Paulo, 1200 - Floresta", linhas = 6)
         }
         Rodape { OdBotao("Procurar endereços", aoProcurar, Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = Icones.Busca, habilitado = texto.isNotBlank(), carregando = procurando) }
     }

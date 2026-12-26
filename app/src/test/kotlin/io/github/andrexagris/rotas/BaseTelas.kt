@@ -153,9 +153,9 @@ abstract class BaseTelas {
     }
 
     /** Toca numa ação pelo rótulo do clique (o que o TalkBack fala em "toque duas vezes para…"). */
-    fun tocarAcao(rotulo: String) {
+    fun tocarAcao(rotulo: String, parte: Boolean = false) {
         val m = androidx.compose.ui.test.SemanticsMatcher("ação \"$rotulo\"") {
-            it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.OnClick) { null }?.label == rotulo
+            it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.OnClick) { null }?.label.orEmpty().let { l -> if (parte) l.startsWith(rotulo) else l == rotulo }
         }
         esperar("ação \"$rotulo\"") { tela.onAllNodes(m).fetchSemanticsNodes(false).isNotEmpty() }
         val n = tela.onAllNodes(m).onFirst()

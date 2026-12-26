@@ -87,3 +87,14 @@ Testes novos: girar a tela no meio da lista colada, das partes do Google Maps e 
 - Um texto corrido enorme colado como uma linha só deixava a busca lenta: cada linha é limitada a 300 letras.
 - Mapas de um preparo interrompido ficavam ocupando espaço: são apagados ao abrir o app, sem tocar nos que estão em uso.
 - O aviso "Grupo salvo", com botão, ficava por cima dos botões do resultado se a pessoa calculasse em seguida: virou um aviso curto, sem botão.
+
+### Rodada 3: uso e aparência
+
+Vistas em imagem as telas novas e as alteradas no tamanho do A24, em 320 x 640 dp com letra 1,3, deitado (780 x 360 dp) e com letra 2,0 (sem celular nem emulador: Robolectric). Os mesmos fluxos são tocados do começo ao fim em cada tamanho. Achado e corrigido:
+
+- Deitado, o botão Colar ficava escondido embaixo do campo: agora vem antes dele.
+- Um grupo grande listava todas as paradas e empurrava Usar, Renomear e Apagar para fora: mostra as primeiras e "e mais N".
+- A explicação das partes do Google Maps tomava metade da tela pequena: ficou com duas frases.
+- "Passo 1 de 2" desalinhado com letra grande.
+- O leitor de tela não dizia o efeito de mover uma parada: agora anuncia "Sua ordem" e a diferença em km.
+- Fica como está: com letra muito grande, "2ª +300 m" perde o "m" no seletor (componente do Open Design).

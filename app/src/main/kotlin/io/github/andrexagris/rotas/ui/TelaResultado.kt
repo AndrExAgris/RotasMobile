@@ -42,7 +42,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -300,9 +302,9 @@ private fun FolhaPartes(pontos: List<PontoLink>, maximo: Int, aoFechar: () -> Un
     var abertas by rememberSaveable { mutableStateOf(listOf<Int>()) }
     OdFolhaInferior(
         aoFechar, titulo = "Abrir no Google Maps em ${links.size} partes",
-        descricao = (if (maximo == Links.PARADAS_MAPS_APP) "O Google Maps aceita até $maximo paradas entre a partida e o fim de cada link."
-        else "Sem o app do Google Maps, o link abre no navegador, que aceita até $maximo paradas entre a partida e o fim.") +
-            " Cada parte começa onde a anterior termina: ao chegar ao fim de uma, volte aqui e abra a seguinte.",
+        descricao = (if (maximo == Links.PARADAS_MAPS_APP) "O Google Maps aceita até $maximo paradas entre o começo e o fim."
+        else "No navegador, o Google Maps aceita até $maximo paradas entre o começo e o fim.") +
+            " Ao chegar ao fim de uma parte, volte aqui e abra a seguinte.",
     ) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             links.forEachIndexed { i, l ->
@@ -338,7 +340,7 @@ private fun CabecalhoResultado(calculo: Calculo, sol: Solucao, solucoes: List<So
             )
         }
         if (manual) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text("Sua ordem", style = OdTema.tipografia.uiMedio, color = c.primaria.texto)
                 Text(OrdemManual.diferenca(sol.metros, solucoes[0].metros), style = OdTema.tipografia.bodySm, color = c.texto)
             }
