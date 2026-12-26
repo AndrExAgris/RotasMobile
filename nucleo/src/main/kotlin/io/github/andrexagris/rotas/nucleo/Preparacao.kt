@@ -10,6 +10,7 @@ sealed class AreaDownload {
 
 object Overpass {
     const val SERVIDOR = "https://overpass-api.de/api/interpreter"
+    const val SERVIDOR_RESERVA = "https://overpass.private.coffee/api/interpreter"
 
     private const val VIAS =
         "way[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link|living_street|road|service)$\"]" +

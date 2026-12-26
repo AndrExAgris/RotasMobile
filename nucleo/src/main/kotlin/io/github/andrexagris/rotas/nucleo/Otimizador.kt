@@ -154,7 +154,8 @@ object Otimizador {
             if (posUltima == 0) return maior + 1
             return if (maior > posUltima || paradas > posUltima) -1 else posUltima
         }
-        fun chave() = listOf(pessoas, paradas, ultima, posUltima, posicoes)
+        /** Dois carros com a mesma chave são iguais para quem ainda vai entrar. */
+        fun chave(): Long = (posicoes shr 1 shl 22) or (minOf(pessoas, 1023).toLong() shl 12) or (paradas.toLong() shl 6) or (if (ultima) posUltima + 1L else 0L)
     }
 
     /**
@@ -204,9 +205,12 @@ object Otimizador {
             if (k == soltas.size) return true
             if (++passos > 100_000) return false
             val i = soltas[k]
-            val vistos = HashSet<Any>()
+            val vistos = LongArray(carros); var nv = 0
             for (c in 0 until carros) {
-                if (!cabe(i, cargas[c]) || !vistos.add(cargas[c].chave())) continue // não cabe, ou carro igual a um já tentado
+                if (!cabe(i, cargas[c])) continue
+                val chave = cargas[c].chave()
+                if ((0 until nv).any { vistos[it] == chave }) continue // carro igual a um já tentado
+                vistos[nv++] = chave
                 por(i, c)
                 if (possivel(soltas.size - k - 1) && colocar(k + 1)) return true
                 tirar(i)
