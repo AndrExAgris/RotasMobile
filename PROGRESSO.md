@@ -78,3 +78,12 @@ Conferido item por item com o pedido. Contas: volta, posições, última parada 
 - Se o preparo da primeira cidade começasse sem a tela dele aberta, aparecia a tela de boas-vindas no lugar do andamento.
 - Com uma parada só, o grupo "Travas" aparecia vazio no mesmo destino.
 - Diferente do pedido: a ordem manual arrasta dentro do mesmo carro. Trocar de carro continua pela trava de carro.
+
+### Rodada 2: erros e dados
+
+Testes novos: girar a tela no meio da lista colada, das partes do Google Maps e do nome do grupo; backup com grupo estragado ou valores fora da faixa; migração das versões 1 e 2 do banco; preparo cancelado, com erro, com dados truncados e interrompido pelo Android; ordem manual gravada estragada; texto enorme colado. Achado e corrigido:
+
+- Celular sem espaço durante o download: o app culpava os servidores e baixava tudo de novo da reserva. Agora fala do espaço livre e para.
+- Um texto corrido enorme colado como uma linha só deixava a busca lenta: cada linha é limitada a 300 letras.
+- Mapas de um preparo interrompido ficavam ocupando espaço: são apagados ao abrir o app, sem tocar nos que estão em uso.
+- O aviso "Grupo salvo", com botão, ficava por cima dos botões do resultado se a pessoa calculasse em seguida: virou um aviso curto, sem botão.

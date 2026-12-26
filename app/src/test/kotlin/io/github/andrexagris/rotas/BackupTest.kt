@@ -42,6 +42,16 @@ class BackupTest : BaseTelas() {
         }
     }
 
+    @Test fun gruposEstragadosNaoEntramPelaMetade() {
+        fun com(g: String) = bom.replace("\"paradas\":[", "\"grupos\":$g,\"paradas\":[")
+        for (g in listOf("""[{"paradas":[]}]""", """[{"nome":"A","paradas":[{"nome":"x"}]}]""", """[{"nome":"A","paradas":[{"lat":-999,"lon":0}]}]""", "[3]")) {
+            assertTrue(g, assertThrows(IOException::class.java) { Backup.ler(com(g)) }.message!!.contains("Nada foi mudado"))
+        }
+        // valores fora da faixa são acertados, e um grupo vazio não entra
+        val b = Backup.ler(com("""[{"nome":"Vazio","paradas":[]},{"nome":"A","paradas":[{"nome":"x","lat":-26.3,"lon":-48.8,"endereco":"","pessoas":900}]}]""").replace("\"trava\":1", "\"trava\":1,\"posicao\":9999"))
+        assertEquals(20, b.grupos.single().pessoas); assertEquals(40, b.paradas.last().posicao)
+    }
+
     @Test fun backupComGruposPosicaoEVolta() {
         prepararCidade()
         ajustes.voltar = true

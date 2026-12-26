@@ -21,9 +21,12 @@ object ListaEnderecos {
     private val complemento = Regex("(?i)[,\\s(-]+(apto|apt|ap|apartamento|bloco|bl|sala|casa|fundos|torre|andar|loja|cj|conjunto)\\b\\.?[^,;-]*")
     private val estados = setOf("ac", "al", "am", "ap", "ba", "ce", "df", "es", "go", "ma", "mg", "ms", "mt", "pa", "pb", "pe", "pi", "pr", "rj", "rn", "ro", "rr", "rs", "sc", "se", "sp", "to")
 
+    /** Nenhum endereço passa disso: um texto corrido colado por engano não trava a busca. */
+    private const val MAX_LINHA = 300
+
     /** As linhas com endereço, sem as vazias e sem a numeração. */
     fun linhas(texto: String): List<String> = texto.lineSequence()
-        .map { it.replace(invisiveis, "").trim().replace(mensagem, "").replace(marcador, "").trim() }
+        .map { it.replace(invisiveis, "").trim().replace(mensagem, "").replace(marcador, "").trim().take(MAX_LINHA) }
         .filter { l -> l.any { it.isLetter() } }.toList()
 
     /** A linha só com rua, número e bairro. */

@@ -37,4 +37,12 @@ class ListaEnderecosTest {
         assertEquals(Achado.Nada, achar("Travessa Qualquer Coisa, 9").achado)
         assertEquals("o texto original volta inteiro", "Travessa Qualquer Coisa, 9", achar("Travessa Qualquer Coisa, 9").linha)
     }
+
+    @Test fun textoCorridoOuEstranhoNaoTrava() {
+        val inicio = System.nanoTime()
+        for (t in listOf("a".repeat(20_000), "rua ".repeat(5_000), "🙂 ,;-/() ".repeat(400) + "x", "Rua H0, " + "9".repeat(400), "-", ", , , a", "Rua H0, 0", "CEP 89201-000 x")) {
+            ListaEnderecos.linhas(t).forEach { assertEquals(it, achar(it).linha) }
+        }
+        assertTrue((System.nanoTime() - inicio) / 1e9 < 5)
+    }
 }

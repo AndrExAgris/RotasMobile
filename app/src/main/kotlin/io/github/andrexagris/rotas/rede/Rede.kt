@@ -183,13 +183,13 @@ object DownloadOverpass {
             when (con.responseCode) {
                 200 -> {
                     con.inputStream.use { ent ->
-                        destino.outputStream().buffered().use { sai ->
+                        gravando { destino.outputStream() }.use { sai ->
                             val buf = ByteArray(1 shl 16); var total = 0L; var ultimo = 0L
                             while (true) {
                                 coroutineContext.ensureActive()
                                 val n = ent.read(buf)
                                 if (n < 0) break
-                                sai.write(buf, 0, n); total += n
+                                gravando { sai.write(buf, 0, n) }; total += n
                                 if (total - ultimo > 256 * 1024) { ultimo = total; aoAvancar(EstadoDownload.Baixando(total, s.reserva)) }
                             }
                             aoAvancar(EstadoDownload.Baixando(total, s.reserva))
@@ -209,6 +209,11 @@ object DownloadOverpass {
         } finally {
             vigia.cancel()
         }
+    }
+
+    /** Erro ao gravar é do celular (sem espaço), e não do servidor: não adianta tentar a reserva. */
+    private inline fun <T> gravando(f: () -> T): T = try { f() } catch (e: IOException) {
+        throw ErroRede("Não foi possível guardar o mapa no celular. Confira o espaço livre e tente de novo.")
     }
 
     /** É a resposta da Overpass inteira? (Um Wi-Fi com página de entrada responde outra coisa; e ela avisa no fim se parou no meio.) */

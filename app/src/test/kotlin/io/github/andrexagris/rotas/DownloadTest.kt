@@ -121,6 +121,14 @@ class DownloadTest {
         assertEquals(listOf("a"), pedidos)
     }
 
+    @Test fun semEspacoNoCelularNaoCulpaOServidor() {
+        val pasta = File.createTempFile("rotas", "").apply { delete(); mkdirs() } // gravar numa pasta falha como um disco cheio
+        val a = servidor("a", listOf(3), false, R(200, bom)); val b = servidor("b", listOf(3), true)
+        val e = assertThrows(ErroRede::class.java) { runBlocking(Dispatchers.IO) { DownloadOverpass.baixar(AreaDownload.Municipio(1), pasta, listOf(a, b), 1) {} } }
+        pasta.delete()
+        assertTrue(e.message!!.contains("espaço livre")); assertEquals(listOf("a"), pedidos)
+    }
+
     @Test fun cancelarFechaAConexaoNaHora() {
         val s = servidor("a", listOf(3), false, R(200, bom, demora = 8000)); val b = servidor("b", listOf(3), true)
         val inicio = System.nanoTime()

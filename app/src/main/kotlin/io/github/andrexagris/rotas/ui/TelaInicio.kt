@@ -85,7 +85,6 @@ fun TelaInicio(
     aoNovoCalculo: () -> Unit,
     aoDesfazerNovo: () -> Unit,
     aoTrocarModo: () -> Unit,
-    aoVerGrupos: () -> Unit,
 ) {
     val c = OdTema.cores
     val todas by modelo.paradasTodas.collectAsState()
@@ -297,7 +296,7 @@ fun TelaInicio(
     editar?.let { p -> DialogoEditarParada(p, modo, aoFechar = { editar = null }) { modelo.atualizarParada(it); editar = null } }
 
     if (salvarGrupo) DialogoSalvarGrupo(modelo, paradas, aoFechar = { salvarGrupo = false }) { nome ->
-        toasts.mostrar("Grupo \"$nome\" salvo.", acao = "Ver", aoAgir = aoVerGrupos, duracaoMs = 6000)
+        toasts.mostrar("Grupo \"$nome\" salvo em Lugares.")
     }
 
     if (confirmarNovo) OdDialogo(
