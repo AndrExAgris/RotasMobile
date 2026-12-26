@@ -43,10 +43,11 @@ import io.github.andrexagris.opendesign.odClicavel
 import io.github.andrexagris.rotas.Backup
 import io.github.andrexagris.rotas.BuildConfig
 import io.github.andrexagris.rotas.Modelo
+import io.github.andrexagris.rotas.Preparo
 import io.github.andrexagris.rotas.dados.CidadeSalva
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
+import kotlinx.coroutines.launch
 
 @Composable
 fun TelaConfiguracoes(
@@ -62,6 +63,8 @@ fun TelaConfiguracoes(
     val cidades by modelo.cidades.collectAsState()
     val aberta by modelo.aberta.collectAsState()
     val cfg by modelo.config.collectAsState()
+    val preparo by modelo.preparo.collectAsState()
+    val preparar = rememberPreparar(modelo, toasts)
     val escopo = rememberCoroutineScope()
     var folha by remember { mutableStateOf<CidadeSalva?>(null) }
     var apagar by remember { mutableStateOf<CidadeSalva?>(null) }
@@ -105,7 +108,12 @@ fun TelaConfiguracoes(
                                 icone = Icones.Mapa,
                             ) { if (emUso) Text("Em uso", style = OdTema.tipografia.uiPequeno, color = OdTema.cores.primaria.texto) }
                         }
-                        OdLinhaAcao("Preparar outra cidade", aoNovaCidade, OdIcones.Somar)
+                        val p = preparo
+                        if (p != null) OdLinhaValor(
+                            if (p is Preparo.Erro) "${p.nome}: o preparo falhou" else "Preparando ${p.nome}", p.parte?.let { "${(it * 100).toInt()}%" }, { modelo.verPreparo(true) },
+                            descricao = p.texto, icone = if (p is Preparo.Erro) OdIcones.Erro else Icones.Baixar,
+                        )
+                        if (p == null || p is Preparo.Erro) OdLinhaAcao("Preparar outra cidade", aoNovaCidade, OdIcones.Somar)
                     }
                     OdGrupoConfig("Carros") {
                         Box(Modifier.padding(horizontal = OdEspacos.e4, vertical = OdEspacos.e2)) {
@@ -118,8 +126,8 @@ fun TelaConfiguracoes(
                     OdGrupoConfig("Backup") {
                         OdLinhaAcao("Exportar backup", {
                             exportar.launch("rotas-backup-${SimpleDateFormat("yyyy-MM-dd", LOCALE_BR).format(Date())}.json")
-                        }, Icones.Enviar, descricao = "Lugares salvos, lista de paradas e ajustes")
-                        OdLinhaAcao("Importar backup", { importar.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, Icones.Baixar, descricao = "Junta os lugares salvos aos que já existem")
+                        }, Icones.Enviar, descricao = "Lugares, grupos, lista de paradas e ajustes")
+                        OdLinhaAcao("Importar backup", { importar.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, Icones.Baixar, descricao = "Junta os lugares e os grupos aos que já existem")
                     }
                     OdGrupoConfig(null) { OdLinhaValor("Sobre o Rotas", BuildConfig.VERSION_NAME, { subtela = "sobre" }, icone = OdIcones.Info) }
                 }
@@ -131,7 +139,7 @@ fun TelaConfiguracoes(
         val emUso = aberta?.salva?.id == c.id
         OdFolhaInferior({ folha = null }, titulo = c.nome, descricao = "Preparada em ${dataBr(c.preparadaEm)} · ${megabytes(c.bytes)}") {
             if (!emUso) OdItemFolha("Usar esta cidade", Icones.Mapa) { folha = null; modelo.abrir(c) }
-            OdItemFolha("Atualizar (baixar de novo)", OdIcones.Refazer) { folha = null; modelo.preparar(modelo.pedidoAtualizar(c)) }
+            if (preparo == null || preparo is Preparo.Erro) OdItemFolha("Atualizar (baixar de novo)", OdIcones.Refazer) { folha = null; preparar(modelo.pedidoAtualizar(c)) }
             OdItemFolha("Apagar", OdIcones.Lixeira) { folha = null; apagar = c }
         }
     }
@@ -144,7 +152,7 @@ fun TelaConfiguracoes(
             }
         }
         OdFolhaInferior({ backup = null }, titulo = "Importar backup", descricao = "O arquivo tem uma lista com $n ${if (n == 1) "parada" else "paradas"}, e você já tem uma lista no app.") {
-            OdItemFolha("Só os lugares salvos (manter a minha lista)", OdIcones.Estrela) { importar(false) }
+            OdItemFolha("Só os lugares e grupos (manter a minha lista)", OdIcones.Estrela) { importar(false) }
             OdItemFolha("Tudo (trocar a minha lista pela do arquivo)", Icones.Trocar) { importar(true) }
         }
     }

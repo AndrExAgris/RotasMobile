@@ -29,6 +29,8 @@ import io.github.andrexagris.rotas.nucleo.Cidade
 import io.github.andrexagris.rotas.nucleo.Ponto
 import io.github.andrexagris.rotas.nucleo.Preparacao
 import io.github.andrexagris.rotas.ui.RotasApp
+import java.io.File
+import java.io.StringReader
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -38,8 +40,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.io.StringReader
 
 /** Tamanho do Galaxy A24 (o menor dos aparelhos-alvo), com densidade menor para as imagens ficarem leves. */
 const val TELA_A24 = "w384dp-h832dp-xhdpi"
@@ -55,6 +55,7 @@ abstract class BaseTelas {
     @get:Rule val tela = createAndroidComposeRule<ComponentActivity>()
 
     private fun fecharInstancia() {
+        Preparador.recomecar()
         val campo = Banco::class.java.getDeclaredField("instancia").apply { isAccessible = true }
         (campo.get(null) as Banco?)?.close()
         campo.set(null, null)
@@ -101,8 +102,8 @@ abstract class BaseTelas {
     /** Um ponto a (leste, norte) metros do centro, com o endereço que o app daria a ele. */
     private fun ponto(leste: Double, norte: Double): Ponto = cidade.ponto(cidade.centroX + leste.toFloat(), cidade.centroY + norte.toFloat())
 
-    fun parada(ordem: Int, nome: String, leste: Double, norte: Double, endereco: String = "Rua Quinze de Novembro, ${100 + ordem * 37} - Centro", pessoas: Int = 1, trava: Int = 0, ultima: Boolean = false) =
-        ponto(leste, norte).let { Parada(ordem = ordem, nome = nome, lat = it.lat, lon = it.lon, endereco = endereco, pessoas = pessoas, trava = trava, ultima = ultima) }
+    fun parada(ordem: Int, nome: String, leste: Double, norte: Double, endereco: String = "Rua Quinze de Novembro, ${100 + ordem * 37} - Centro", pessoas: Int = 1, trava: Int = 0, ultima: Boolean = false, posicao: Int = 0) =
+        ponto(leste, norte).let { Parada(ordem = ordem, nome = nome, lat = it.lat, lon = it.lon, endereco = endereco, pessoas = pessoas, trava = trava, ultima = ultima, posicao = posicao) }
 
     fun lugar(nome: String, leste: Double, norte: Double, endereco: String) = ponto(leste, norte).let { Lugar(nome = nome, lat = it.lat, lon = it.lon, endereco = endereco) }
 

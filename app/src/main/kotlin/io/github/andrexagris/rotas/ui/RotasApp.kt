@@ -27,8 +27,10 @@ import io.github.andrexagris.opendesign.OdPreferencias
 import io.github.andrexagris.opendesign.OdTelaApp
 import io.github.andrexagris.opendesign.OdTema
 import io.github.andrexagris.opendesign.OdTipoBotao
+import io.github.andrexagris.opendesign.OdTipoToast
 import io.github.andrexagris.opendesign.rememberOdToasts
 import io.github.andrexagris.rotas.Modelo
+import io.github.andrexagris.rotas.Preparo
 
 @Composable
 fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) {
@@ -39,6 +41,8 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
     val abrindo by modelo.abrindo.collectAsState()
     val erroAbrir by modelo.erroAbrir.collectAsState()
     val preparo by modelo.preparo.collectAsState()
+    val vendoPreparo by modelo.vendoPreparo.collectAsState()
+    val avisoPronta by modelo.avisoPronta.collectAsState()
     val calculo by modelo.calculo.collectAsState()
 
     var aba by rememberSaveable { mutableStateOf("inicio") }
@@ -58,7 +62,19 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
     }
 
     // ao terminar a preparação, volta para o Início
-    LaunchedEffect(aberta?.salva?.preparadaEm) { if (aberta != null) { novaCidade = false; aba = "inicio" } }
+    LaunchedEffect(aberta?.salva?.id) { if (aberta != null) { novaCidade = false; aba = "inicio" } }
+
+    // a cidade ficou pronta (ou deu erro) com a pessoa em outra tela
+    LaunchedEffect(avisoPronta) {
+        val c = avisoPronta ?: return@LaunchedEffect
+        if (aberta?.salva?.id == c.id) toasts.mostrar("Mapa de ${c.nome} atualizado.")
+        else toasts.mostrar("Mapa de ${c.nome} pronto.", acao = "Usar agora", aoAgir = { modelo.abrir(c) })
+        modelo.vistoAviso()
+    }
+    LaunchedEffect(preparo is Preparo.Erro) {
+        val e = preparo as? Preparo.Erro ?: return@LaunchedEffect
+        if (!vendoPreparo) toasts.mostrar("Não foi possível preparar ${e.nome}.", OdTipoToast.Erro, acao = "Ver", aoAgir = { modelo.verPreparo(true) })
+    }
 
     val barra = @Composable {
         OdBarraInferior(
@@ -77,9 +93,10 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
     val obj = remember(objetivoChave, todas != null, lugares.isNotEmpty()) { Objetivo.de(objetivoChave, todas.orEmpty(), lugares) }
     val calc = calculo
     when {
-        p != null -> TelaPreparo(p, modelo, toasts, aoDesistir = { })
+        p != null && (vendoPreparo || lista.isEmpty()) -> TelaPreparo(p, modelo, toasts, podeSair = ab != null) { novaCidade = false; modelo.verPreparo(false) }
         lista.isEmpty() || novaCidade -> TelaCidade(modelo, toasts, primeira = lista.isEmpty(), aoVoltar = { novaCidade = false })
-        obj != null && ab != null -> FluxoLocal(obj, modelo, ab, toasts) { objetivoChave = null }
+        obj == Objetivo.VariasParadas && ab != null -> ColarLista(modelo, ab, toasts) { objetivoChave = null }
+        obj != null && ab != null -> FluxoLocal(obj, modelo, ab, toasts, aoColarLista = { objetivoChave = Objetivo.VariasParadas.chave }) { objetivoChave = null }
         verResultado && calc != null && ab != null -> {
             BackHandler { modelo.fecharResultado() }
             TelaResultado(modelo, ab, calc, toasts) { modelo.fecharResultado() }
@@ -88,7 +105,7 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
             BackHandler(enabled = aba != "inicio") { aba = "inicio" }
             when (aba) {
                 "mais" -> TelaConfiguracoes(modelo, prefs, aoMudarAparencia, toasts, barra, aoNovaCidade = { novaCidade = true })
-                "lugares" -> TelaLugares(modelo, ab != null, toasts, barra) { objetivoChave = it.chave }
+                "lugares" -> TelaLugares(modelo, ab != null, toasts, barra, aoUsarGrupo = { aba = "inicio"; escolhaModo = null }) { objetivoChave = it.chave }
                 else -> if (ab != null && escolhaModo != null) {
                     val trocando = escolhaModo == "trocar"
                     if (trocando) BackHandler { escolhaModo = null }
@@ -100,7 +117,7 @@ fun RotasApp(prefs: OdPreferencias, aoMudarAparencia: (OdPreferencias) -> Unit) 
                 } else if (ab != null) {
                     TelaInicio(
                         modelo, ab, toasts, barra, aoEscolher = { objetivoChave = it.chave }, aoVerResultado = { modelo.abrirResultado() },
-                        aoNovoCalculo = { escolhaModo = "novo" }, aoDesfazerNovo = { escolhaModo = null }, aoTrocarModo = { escolhaModo = "trocar" },
+                        aoNovoCalculo = { escolhaModo = "novo" }, aoDesfazerNovo = { escolhaModo = null }, aoTrocarModo = { escolhaModo = "trocar" }, aoVerGrupos = { aba = "lugares" },
                     )
                 } else OdTelaApp("Rotas", toasts = toasts, barraInferior = barra) { padding ->
                     Column(

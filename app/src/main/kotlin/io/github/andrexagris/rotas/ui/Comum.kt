@@ -45,6 +45,7 @@ fun dataBr(ms: Long): String = SimpleDateFormat("dd/MM/yyyy", LOCALE_BR).format(
 fun megabytes(bytes: Long): String = String.format(LOCALE_BR, "%.1f MB", bytes / 1_000_000.0)
 
 fun pessoas(n: Int) = if (n == 1) "1 pessoa" else "$n pessoas"
+fun paradas(n: Int) = if (n == 1) "1 parada" else "$n paradas"
 
 /** Cor de cada carro (1, 2, …), da paleta categórica dos gráficos do Open Design. */
 @Composable
@@ -72,6 +73,8 @@ fun CampoTexto(
     icone: ImageVector? = null,
     /** Algo no fim do campo, como o botão de limpar. */
     fim: (@Composable () -> Unit)? = null,
+    /** Mais de uma: campo alto, em que Enter quebra a linha. */
+    linhas: Int = 1,
 ) {
     val c = OdTema.cores
     OutlinedTextField(
@@ -82,13 +85,13 @@ fun CampoTexto(
         placeholder = exemplo?.let { { Text(it, color = c.texto3) } },
         supportingText = (erro ?: ajuda)?.let { { Text(it) } },
         isError = erro != null,
-        singleLine = true,
+        singleLine = linhas == 1, minLines = linhas, maxLines = if (linhas == 1) 1 else linhas * 2,
         leadingIcon = icone?.let { { Icon(it, null, Modifier.size(20.dp)) } },
         trailingIcon = fim,
         keyboardOptions = KeyboardOptions(
             capitalization = if (numerico) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
             keyboardType = if (numerico) KeyboardType.Number else KeyboardType.Text,
-            imeAction = acao,
+            imeAction = if (linhas == 1) acao else ImeAction.Default,
         ),
         keyboardActions = KeyboardActions(onDone = { aoConfirmar() }, onSearch = { aoConfirmar() }, onGo = { aoConfirmar() }),
         shape = RoundedCornerShape(OdRaios.controle),
@@ -134,6 +137,24 @@ fun LinhaLista(
         Column(Modifier.weight(1f)) {
             Text(titulo, style = OdTema.tipografia.bodyLg, color = c.texto, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitulo != null) Text(subtitulo, style = OdTema.tipografia.bodySm, color = c.texto2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        fim()
+    }
+}
+
+/** Linha para conferir um item: título inteiro, o texto de origem e, se houver, uma observação na [cor] do estado. */
+@Composable
+fun LinhaConferir(titulo: String, origem: String, nota: String?, cor: Color, inicio: @Composable () -> Unit, aoClicar: () -> Unit, fim: @Composable () -> Unit) {
+    val c = OdTema.cores
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).odClicavel(aoClicar, rotulo = "Corrigir").padding(horizontal = OdEspacos.e3, vertical = OdEspacos.e2),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3),
+    ) {
+        inicio()
+        Column(Modifier.weight(1f)) {
+            Text(titulo, style = OdTema.tipografia.bodyLg, color = c.texto, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(origem, style = OdTema.tipografia.bodySm, color = c.texto2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (nota != null) Text(nota, style = OdTema.tipografia.bodySm, color = cor)
         }
         fim()
     }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,17 +61,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.foundation.layout.offset
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,9 +81,9 @@ import io.github.andrexagris.opendesign.OdTema
 import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.opendesign.odClicavel
 import io.github.andrexagris.opendesign.odTextoSobre
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * Altura da folha inferior, como fração da área entre o topo da tela e a barra inferior. Três paradas:
@@ -97,6 +99,9 @@ class EstadoFolha(inicial: Float = MEIO) {
         private set
     var meio by mutableFloatStateOf(MEIO)
         private set
+    /** Onde a lista está na tela, em pixels: quem arrasta um item até a beirada faz a lista rolar. */
+    internal var areaLista = 0f..0f
+
     val paradas get() = floatArrayOf(recolhida, meio, ABERTA)
 
     /** Recolhida mostra o [fixo] (cabeçalho e rodapé) inteiro; no meio, sobra pelo menos [lista] para a lista. */
@@ -244,7 +249,7 @@ fun TelaMapaFolha(
                     Column(Modifier.padding(horizontal = OdEspacos.e4).padding(bottom = OdEspacos.e2)) { cabecalho() }
                 }
                 LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth().nestedScroll(conexao),
+                    Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { val y = it.positionInWindow().y; estado.areaLista = y..y + it.size.height }.nestedScroll(conexao),
                     state = lista,
                     contentPadding = PaddingValues(start = OdEspacos.e4, end = OdEspacos.e4, top = OdEspacos.e1, bottom = OdEspacos.e4),
                     verticalArrangement = Arrangement.spacedBy(OdEspacos.e3),

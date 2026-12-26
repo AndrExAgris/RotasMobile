@@ -1,7 +1,13 @@
 package io.github.andrexagris.rotas.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.RectF
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -27,10 +35,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.github.andrexagris.opendesign.OdAjuda
 import io.github.andrexagris.opendesign.OdBotao
 import io.github.andrexagris.opendesign.OdEspacos
@@ -39,8 +49,10 @@ import io.github.andrexagris.opendesign.OdPainel
 import io.github.andrexagris.opendesign.OdTelaApp
 import io.github.andrexagris.opendesign.OdTema
 import io.github.andrexagris.opendesign.OdTipoBotao
+import io.github.andrexagris.opendesign.OdTipoToast
 import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.rotas.Modelo
+import io.github.andrexagris.rotas.PedidoPreparo
 import io.github.andrexagris.rotas.Preparo
 import io.github.andrexagris.rotas.mapa.Arrastavel
 import io.github.andrexagris.rotas.mapa.CameraMapa
@@ -48,10 +60,10 @@ import io.github.andrexagris.rotas.mapa.Mapa
 import io.github.andrexagris.rotas.nucleo.Projecao
 import io.github.andrexagris.rotas.rede.ErroRede
 import io.github.andrexagris.rotas.rede.Municipio
-import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.launch
 
 /**
  * Escolher e preparar uma cidade: buscar o município (com internet), confirmar e preparar a cidade inteira ou
@@ -59,6 +71,7 @@ import kotlin.math.min
  */
 @Composable
 fun TelaCidade(modelo: Modelo, toasts: OdToasts, primeira: Boolean, aoVoltar: () -> Unit) {
+    val preparar = rememberPreparar(modelo, toasts)
     var escolhido by remember { mutableStateOf<Municipio?>(null) }
     var area by remember { mutableStateOf(false) }
     // a busca fica aqui para continuar na tela ao voltar da confirmação
@@ -80,8 +93,8 @@ fun TelaCidade(modelo: Modelo, toasts: OdToasts, primeira: Boolean, aoVoltar: ()
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 m == null -> BuscaMunicipio(modelo, primeira, texto, { texto = it }, resultados, { resultados = it }) { escolhido = it }
-                area -> EscolhaArea(m) { s, o, n, l -> modelo.preparar(modelo.pedidoArea(m, s, o, n, l)) }
-                else -> ConfirmarMunicipio(m, aoPreparar = { modelo.preparar(modelo.pedidoMunicipio(m)) }, aoArea = { area = true })
+                area -> EscolhaArea(m) { s, o, n, l -> preparar(modelo.pedidoArea(m, s, o, n, l)) }
+                else -> ConfirmarMunicipio(m, aoPreparar = { preparar(modelo.pedidoMunicipio(m)) }, aoArea = { area = true })
             }
         }
     }
@@ -130,7 +143,7 @@ private fun ConfirmarMunicipio(m: Municipio, aoPreparar: () -> Unit, aoArea: () 
     Column(Modifier.fillMaxSize().padding(OdEspacos.e4), verticalArrangement = Arrangement.spacedBy(OdEspacos.e4)) {
         OdPainel(titulo = "${m.nome}${if (m.estado.isNotBlank()) ", ${m.estado}" else ""}") {
             Text(String.format(Locale.forLanguageTag("pt-BR"), "Área do município: cerca de %.0f × %.0f km.", largura, altura), style = OdTema.tipografia.ui, color = OdTema.cores.texto2)
-            Aviso("O download pode passar de 30 MB. Use o Wi-Fi. A preparação leva de 1 a 3 minutos e acontece uma vez só.", OdIcones.Wifi, OdTema.cores.info.texto, OdTema.cores.info.fundo.copy(alpha = 0.35f))
+            Aviso("O download pode passar de 30 MB. Use o Wi-Fi. A preparação leva de 1 a 3 minutos, continua com o app em segundo plano e acontece uma vez só.", OdIcones.Wifi, OdTema.cores.info.texto, OdTema.cores.info.fundo.copy(alpha = 0.35f))
             if (grande) Aviso("É um município grande. Se você só usa uma parte dele, escolha a área no mapa: fica mais rápido e ocupa menos espaço.", OdIcones.Aviso)
         }
         OdBotao("Preparar cidade", aoPreparar, Modifier.fillMaxWidth(), if (grande) OdTipoBotao.Secundario else OdTipoBotao.Primario, icone = Icones.Baixar)
@@ -191,45 +204,68 @@ private fun EscolhaArea(m: Municipio, aoPreparar: (sul: Double, oeste: Double, n
     }
 }
 
-/** Andamento da preparação, com cancelar; em erro, tentar de novo. */
+/**
+ * Andamento da preparação, com cancelar; em erro, tentar de novo. O preparo segue em segundo plano: com [podeSair],
+ * dá para continuar usando o app com a cidade de antes; na primeira cidade, dá para sair do app.
+ */
 @Composable
-fun TelaPreparo(preparo: Preparo, modelo: Modelo, toasts: OdToasts, aoDesistir: () -> Unit) {
-    BackHandler { if (preparo is Preparo.Erro) { modelo.fecharErroPreparo(); aoDesistir() } }
-    OdTelaApp("Preparando ${preparo.nome}", toasts = toasts) { padding ->
+fun TelaPreparo(preparo: Preparo, modelo: Modelo, toasts: OdToasts, podeSair: Boolean, aoSair: () -> Unit) {
+    val preparar = rememberPreparar(modelo, toasts)
+    // sem o interceptar, o Voltar fecha a tela e o preparo continua na notificação
+    BackHandler(enabled = preparo is Preparo.Erro || podeSair) { if (preparo is Preparo.Erro) modelo.fecharErroPreparo() else aoSair() }
+    OdTelaApp("Preparando ${preparo.nome}", toasts = toasts, aoVoltar = if (podeSair && preparo !is Preparo.Erro) aoSair else null) { padding ->
         Column(
-            // com a tela apagada o sistema pode interromper o preparo
-            Modifier.fillMaxSize().then(if (preparo is Preparo.Erro) Modifier else Modifier.keepScreenOn()).padding(padding).padding(OdEspacos.e5),
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(OdEspacos.e5),
             verticalArrangement = Arrangement.spacedBy(OdEspacos.e4, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            when (preparo) {
-                is Preparo.Erro -> {
-                    Icon(OdIcones.Erro, null, Modifier.size(40.dp), tint = OdTema.cores.erro.texto)
-                    Text(preparo.mensagem, style = OdTema.tipografia.bodyLg, textAlign = TextAlign.Center)
-                    OdBotao("Tentar de novo", { modelo.preparar(preparo.pedido) }, Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = OdIcones.Refazer)
-                    OdBotao("Voltar", { modelo.fecharErroPreparo(); aoDesistir() }, Modifier.fillMaxWidth(), OdTipoBotao.Terciario)
-                }
-                else -> {
-                    val (texto, fracao) = when (preparo) {
-                        is Preparo.Baixando -> (if (preparo.megabytes < 0.05f) "Pedindo os dados ao servidor do OpenStreetMap…" else String.format(Locale.forLanguageTag("pt-BR"), "Baixando o mapa: %.1f MB", preparo.megabytes)) to null
-                        is Preparo.Esperando -> "Servidor ocupado. Nova tentativa em ${preparo.segundos} s (${preparo.tentativa}ª de 3)." to null
-                        is Preparo.Processando -> preparo.etapa to preparo.fracao
-                        else -> "" to null
-                    }
-                    Text(
-                        if (preparo is Preparo.Processando) "Passo 2 de 2: montar a cidade" else "Passo 1 de 2: baixar o mapa",
-                        style = OdTema.tipografia.labelLg, color = OdTema.cores.primaria.texto,
-                    )
-                    Text(texto, style = OdTema.tipografia.bodyLg, textAlign = TextAlign.Center)
-                    if (fracao == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = OdTema.cores.primaria.cor, trackColor = OdTema.cores.superficieAlta)
-                    else LinearProgressIndicator({ fracao }, Modifier.fillMaxWidth(), color = OdTema.cores.primaria.cor, trackColor = OdTema.cores.superficieAlta)
-                    OdAjuda(
-                        if (preparo is Preparo.Processando) "Falta pouco. Mantenha o app aberto até terminar."
-                        else "Mantenha o app aberto até terminar. O servidor pode levar um ou dois minutos para começar a enviar.",
-                    )
-                    OdBotao("Cancelar", { modelo.cancelarPreparo(); aoDesistir() }, tipo = OdTipoBotao.Terciario)
-                }
+            if (preparo is Preparo.Erro) {
+                Icon(OdIcones.Erro, null, Modifier.size(40.dp), tint = OdTema.cores.erro.texto)
+                Text(preparo.mensagem, style = OdTema.tipografia.bodyLg, textAlign = TextAlign.Center)
+                OdBotao("Tentar de novo", { preparar(preparo.pedido) }, Modifier.fillMaxWidth(), OdTipoBotao.Primario, icone = OdIcones.Refazer)
+                OdBotao("Voltar", { modelo.fecharErroPreparo() }, Modifier.fillMaxWidth(), OdTipoBotao.Terciario)
+                return@Column
             }
+            val fracao = preparo.parte
+            Text(
+                if (preparo is Preparo.Processando) "Passo 2 de 2: montar a cidade" else "Passo 1 de 2: baixar o mapa",
+                style = OdTema.tipografia.labelLg, color = OdTema.cores.primaria.texto,
+            )
+            Text(preparo.texto, style = OdTema.tipografia.bodyLg, textAlign = TextAlign.Center)
+            if (fracao == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = OdTema.cores.primaria.cor, trackColor = OdTema.cores.superficieAlta)
+            else LinearProgressIndicator({ fracao }, Modifier.fillMaxWidth(), color = OdTema.cores.primaria.cor, trackColor = OdTema.cores.superficieAlta)
+            if (preparo is Preparo.Baixando && preparo.reserva || preparo is Preparo.Esperando && preparo.reserva) {
+                OdAjuda("O servidor principal não respondeu. O mapa está vindo do servidor reserva, com os mesmos dados.")
+            }
+            OdAjuda(
+                "Pode apagar a tela ou usar outros apps: o preparo continua" + (if (podeNotificar(LocalContext.current)) ", com o andamento na notificação." else ".") +
+                    if (preparo is Preparo.Processando) "" else " O servidor pode levar um ou dois minutos para começar a enviar.",
+            )
+            if (podeSair) OdBotao("Continuar usando o app", aoSair, Modifier.fillMaxWidth())
+            OdBotao("Cancelar", { modelo.cancelarPreparo() }, tipo = OdTipoBotao.Terciario)
         }
+    }
+}
+
+private fun podeNotificar(contexto: Context) = NotificationManagerCompat.from(contexto).areNotificationsEnabled()
+
+/**
+ * Começar a preparar uma cidade, pedindo antes a permissão de notificação (Android 13 em diante) se ela falta. Com ou
+ * sem a permissão, o preparo começa.
+ */
+@Composable
+fun rememberPreparar(modelo: Modelo, toasts: OdToasts): (PedidoPreparo) -> Unit {
+    val contexto = LocalContext.current
+    var esperando by rememberSaveable { mutableStateOf<String?>(null) }
+    fun comecar(p: PedidoPreparo) {
+        if (!modelo.preparar(p)) toasts.mostrar("Já há uma cidade sendo preparada. Espere ela terminar.", OdTipoToast.Aviso)
+    }
+    val permissao = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        esperando?.let { PedidoPreparo.ler(it) }?.let { comecar(it) }
+        esperando = null
+    }
+    return { p ->
+        val falta = Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(contexto, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (falta && modelo.preparo.value.let { it == null || it is Preparo.Erro }) { esperando = p.json(); permissao.launch(Manifest.permission.POST_NOTIFICATIONS) } else comecar(p)
     }
 }

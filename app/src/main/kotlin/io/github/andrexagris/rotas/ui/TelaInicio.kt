@@ -4,15 +4,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,10 +28,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,8 +54,8 @@ import io.github.andrexagris.opendesign.OdSegmentado
 import io.github.andrexagris.opendesign.OdTema
 import io.github.andrexagris.opendesign.OdTipoBotao
 import io.github.andrexagris.opendesign.OdTipoToast
-import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.opendesign.OdTituloSecao
+import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.opendesign.odClicavel
 import io.github.andrexagris.rotas.CidadeAberta
 import io.github.andrexagris.rotas.Configuracao
@@ -83,6 +85,7 @@ fun TelaInicio(
     aoNovoCalculo: () -> Unit,
     aoDesfazerNovo: () -> Unit,
     aoTrocarModo: () -> Unit,
+    aoVerGrupos: () -> Unit,
 ) {
     val c = OdTema.cores
     val todas by modelo.paradasTodas.collectAsState()
@@ -96,6 +99,7 @@ fun TelaInicio(
     val folha = rememberEstadoFolha()
     var selecionada by remember { mutableStateOf<Long?>(null) }
     var editar by remember { mutableStateOf<Parada?>(null) }
+    var salvarGrupo by rememberSaveable { mutableStateOf(false) }
     var confirmarLimpar by remember { mutableStateOf(false) }
     var confirmarNovo by remember { mutableStateOf(false) }
     val dens = LocalDensity.current
@@ -165,7 +169,7 @@ fun TelaInicio(
                 if (sel.partida) corPonto() else corParadaLivre(), sel.partida,
                 sel.titulo, sel.endereco.takeIf { sel.nome.isNotBlank() },
             ) { selecionada = null }
-            else CabecalhoLista(modo, paradas, modelo.carrosEmUso(paradas, config), aoTrocarModo) {
+            else CabecalhoLista(modo, config.volta, paradas, modelo.carrosEmUso(paradas, config), aoTrocarModo) {
                 escopo.launch {
                     folha.abrirAte(EstadoFolha.ABERTA)
                     lista.animateScrollToItem((lista.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
@@ -195,7 +199,7 @@ fun TelaInicio(
         if (sel != null) {
             item("detalhes-${sel.id}") {
                 DetalhesNoInicio(
-                    sel, modo, config, modelo.carrosEmUso(paradas, config),
+                    sel, modo, config, modelo.carrosEmUso(paradas, config), paradas.size,
                     aoTrocarPonto = { selecionada = null; aoEscolher(Objetivo.Partida) },
                     aoAjustar = { selecionada = null; aoEscolher(Objetivo.PosicaoParada(sel)) },
                     aoEditar = { editar = sel },
@@ -269,19 +273,32 @@ fun TelaInicio(
             }
         }
         if (paradas.isNotEmpty() && modo.comCarros) item("carros") { ControlesCarros(modelo, paradas) }
-        val travadas = paradas.count { (it.trava > 0 && modo.comCarros) || (it.ultima && !modo.destino) }
+        if (modo.entrega && paradas.isNotEmpty()) item("volta") {
+            OdGrupoConfig(null) {
+                OdLinhaInterruptor(
+                    "Voltar ao ponto de partida", config.voltar, { modelo.mudarConfig(config.copy(voltar = it)) },
+                    descricao = "A distância da volta entra na escolha da melhor ordem", icone = Icones.VoltarPartida,
+                )
+            }
+        }
+        val travadas = paradas.count { (it.trava > 0 && modo.comCarros) || (it.ultima && !modo.destino) || it.posicao > 0 }
         if (paradas.isNotEmpty()) item("limpar") {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (travadas > 0) OdBotao(if (travadas == 1) "Soltar a trava" else "Soltar as $travadas travas", {
                     val antes = modelo.destravarTodas()
                     toasts.mostrar("Travas soltas.", acao = "Desfazer", aoAgir = { modelo.restaurarTravas(antes) })
                 }, tipo = OdTipoBotao.Terciario, icone = OdIcones.Cadeado)
+                OdBotao("Salvar como grupo", { salvarGrupo = true }, tipo = OdTipoBotao.Terciario, icone = Icones.Pessoas)
                 OdBotao("Limpar paradas", { confirmarLimpar = true }, tipo = OdTipoBotao.Terciario, icone = OdIcones.Lixeira)
             }
         }
     }
 
     editar?.let { p -> DialogoEditarParada(p, modo, aoFechar = { editar = null }) { modelo.atualizarParada(it); editar = null } }
+
+    if (salvarGrupo) DialogoSalvarGrupo(modelo, paradas, aoFechar = { salvarGrupo = false }) { nome ->
+        toasts.mostrar("Grupo \"$nome\" salvo.", acao = "Ver", aoAgir = aoVerGrupos, duracaoMs = 6000)
+    }
 
     if (confirmarNovo) OdDialogo(
         "Começar um cálculo novo?", "${modo.tituloPonto} e paradas saem da lista. Você pode desfazer logo em seguida.", "Começar",
@@ -307,7 +324,7 @@ fun TelaInicio(
 
 /** Cabeçalho da folha com a lista: tipo de cálculo, resumo e o Trocar. */
 @Composable
-private fun CabecalhoLista(modo: Modo, paradas: List<Parada>, carros: Int, aoTrocar: () -> Unit, aoAjustarCarros: () -> Unit) {
+private fun CabecalhoLista(modo: Modo, volta: Boolean, paradas: List<Parada>, carros: Int, aoTrocar: () -> Unit, aoAjustarCarros: () -> Unit) {
     val c = OdTema.cores
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(OdEspacos.e3)) {
         OdQuadroIcone(modo.icone, modo.cor(), 44.dp)
@@ -316,13 +333,13 @@ private fun CabecalhoLista(modo: Modo, paradas: List<Parada>, carros: Int, aoTro
             val n = paradas.size
             val resumo = when {
                 n == 0 -> "Nenhuma parada ainda"
-                modo.entrega -> "$n ${if (n == 1) "parada" else "paradas"}"
+                modo.entrega -> "$n ${if (n == 1) "parada" else "paradas"} · ${if (volta) "com volta" else "sem volta"}"
                 else -> "$n ${if (n == 1) "parada" else "paradas"} · ${pessoas(paradas.sumOf { it.pessoas })} · $carros ${if (carros == 1) "carro" else "carros"}"
             }
-            // o resumo leva direto aos lugares por carro e ao número de carros, no fim da lista
-            if (n == 0 || !modo.comCarros) Text(resumo, style = OdTema.tipografia.bodySm, color = c.texto2)
+            // o resumo leva direto aos lugares por carro e ao número de carros (ou à volta, na entrega), no fim da lista
+            if (n == 0) Text(resumo, style = OdTema.tipografia.bodySm, color = c.texto2)
             else Text(
-                resumo, Modifier.odClicavel(aoAjustarCarros, rotulo = "Ajustar carros e lugares", linha = false).padding(vertical = OdEspacos.e1),
+                resumo, Modifier.odClicavel(aoAjustarCarros, rotulo = if (modo.entrega) "Ajustar a volta" else "Ajustar carros e lugares", linha = false).padding(vertical = OdEspacos.e1),
                 style = OdTema.tipografia.bodySm, color = c.primaria.texto,
             )
         }
@@ -340,16 +357,18 @@ fun CabecalhoDetalhes(rotulo: String, cor: Color, quadrado: Boolean, titulo: Str
     }
 }
 
-/** Selos de trava à direita da parada: cadeado (travada num carro) e bandeira (última parada). */
+/** Selos de trava à direita da parada: cadeado (carro), alfinete (posição) e bandeira (última parada). */
 @Composable
-fun SelosTrava(p: Parada, modo: Modo, trava: Int = p.trava, ultima: Boolean = p.ultima) {
+fun SelosTrava(p: Parada, modo: Modo) {
     val c = OdTema.cores
     Row(horizontalArrangement = Arrangement.spacedBy(OdEspacos.e1), verticalAlignment = Alignment.CenterVertically) {
-        if (ultima && !modo.destino) Icon(Icones.Bandeira, "Última parada", Modifier.size(20.dp), tint = c.primaria.texto)
-        if (trava > 0 && modo.comCarros) Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(OdIcones.Cadeado, "Travada no carro $trava", Modifier.size(20.dp), tint = c.primaria.texto)
-            Text("$trava", style = OdTema.tipografia.labelLg, color = c.primaria.texto)
+        @Composable fun selo(icone: ImageVector, numero: Int, descricao: String) = Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icone, descricao, Modifier.size(20.dp), tint = c.primaria.texto)
+            Text("$numero", style = OdTema.tipografia.labelLg, color = c.primaria.texto)
         }
+        if (p.ultima && !modo.destino) Icon(Icones.Bandeira, "Última parada", Modifier.size(20.dp), tint = c.primaria.texto)
+        if (p.posicao > 0) selo(Icones.Fixar, p.posicao, "Travada na posição ${p.posicao}")
+        if (p.trava > 0 && modo.comCarros) selo(OdIcones.Cadeado, p.trava, "Travada no carro ${p.trava}")
     }
 }
 
@@ -367,7 +386,7 @@ private fun MarcadorVazio(letra: String?, quadrado: Boolean = false) {
 /** Ações de uma parada (ou do ponto fixo) antes do cálculo, dentro da folha. */
 @Composable
 private fun DetalhesNoInicio(
-    p: Parada, modo: Modo, config: Configuracao, carros: Int,
+    p: Parada, modo: Modo, config: Configuracao, carros: Int, total: Int,
     aoTrocarPonto: () -> Unit, aoAjustar: () -> Unit, aoEditar: () -> Unit, aoMudar: (Parada) -> Unit,
     aoSalvarLugar: () -> Unit, aoApagar: () -> Unit,
 ) {
@@ -375,12 +394,18 @@ private fun DetalhesNoInicio(
         if (!p.partida && modo.comCarros) {
             Text(modo.pessoasNaParada(p.pessoas).replaceFirstChar { it.uppercase() }, style = OdTema.tipografia.bodyMd, color = OdTema.cores.texto2)
         }
-        if (!p.partida && ((modo.comCarros && (carros > 1 || p.trava > 0)) || !modo.destino)) OdGrupoConfig("Travas") {
+        if (!p.partida && (total > 1 || p.posicao > 0 || p.trava > 0 || !modo.destino)) OdGrupoConfig("Travas") {
             // com um carro só não há o que escolher (a menos que a parada esteja presa num carro que não existe mais)
             if (modo.comCarros && (carros > 1 || p.trava > 0)) TravaNoCarro(p.trava, carros) { aoMudar(p.copy(trava = it)) }
+            if (total > 1 || p.posicao > 0) Box(Modifier.background(OdTema.cores.superficie).padding(horizontal = OdEspacos.e4, vertical = OdEspacos.e2)) {
+                OdLinhaContador(
+                    "Travar na posição", p.posicao, { aoMudar(p.copy(posicao = it)) }, min = 0, max = maxOf(total, p.posicao), passoSegurar = 1, icone = Icones.Fixar,
+                    descricao = when { p.posicao == 0 -> "Livre"; modo.entrega -> "É sempre a ${p.posicao}ª parada"; else -> "É sempre a ${p.posicao}ª parada do carro" },
+                )
+            }
             if (!modo.destino) OdLinhaInterruptor(
                 "Travar como última parada", p.ultima, { aoMudar(p.copy(ultima = it)) },
-                descricao = "O carro que tiver esta parada termina nela", icone = Icones.Bandeira,
+                descricao = if (config.volta) "É a última antes de voltar à partida" else "O carro que tiver esta parada termina nela", icone = Icones.Bandeira,
             )
         }
         OdGrupoConfig(null) {

@@ -13,6 +13,8 @@ import io.github.andrexagris.rotas.BuildConfig
 
 const val URL_REPOSITORIO = "https://github.com/AndrExAgris/RotasMobile"
 const val URL_ODBL = "https://www.openstreetmap.org/copyright"
+const val URL_SERVIDOR = "https://dev.overpass-api.de/overpass-doc/en/preface/commons.html"
+const val URL_SERVIDOR_RESERVA = "https://overpass.private.coffee/"
 
 @Composable
 fun ConteudoSobre() {
@@ -31,11 +33,13 @@ fun ConteudoSobre() {
             descricao = "Ruas, endereços e bairros vêm do OpenStreetMap, disponíveis sob a licença Open Database License (ODbL).",
         )
         OdLinhaValor("Licença dos dados (ODbL)", null, { abrir(URL_ODBL) })
+        OdLinhaValor("Servidor do mapa", null, { abrir(URL_SERVIDOR) }, descricao = "Overpass API (overpass-api.de)")
+        OdLinhaValor("Servidor reserva", null, { abrir(URL_SERVIDOR_RESERVA) }, descricao = "Overpass da Private.coffee: termos de uso e política de privacidade")
     }
     OdGrupoConfig("Privacidade") {
         OdLinhaConfig(
             "Sem conta, sem anúncios e sem coleta de dados",
-            descricao = "A internet só é usada para buscar a cidade e baixar o mapa dela. Depois disso, tudo funciona sem internet e fica só no celular.",
+            descricao = "A internet só é usada para buscar a cidade e baixar o mapa dela. Depois disso, tudo funciona sem internet e fica só no celular. Ao tocar em Google Maps ou Uber no resultado, os endereços daquele carro vão para o app que você abriu.",
         )
     }
 }

@@ -7,33 +7,30 @@ import androidx.lifecycle.viewModelScope
 import io.github.andrexagris.rotas.dados.Ajustes
 import io.github.andrexagris.rotas.dados.Banco
 import io.github.andrexagris.rotas.dados.CidadeSalva
+import io.github.andrexagris.rotas.dados.Grupo
+import io.github.andrexagris.rotas.dados.GrupoSalvo
 import io.github.andrexagris.rotas.dados.Lugar
 import io.github.andrexagris.rotas.dados.Parada
+import io.github.andrexagris.rotas.dados.ParadaGrupo
 import io.github.andrexagris.rotas.mapa.DesenhoMapa
-import io.github.andrexagris.rotas.nucleo.AreaDownload
 import io.github.andrexagris.rotas.nucleo.BuscaEndereco
 import io.github.andrexagris.rotas.nucleo.Cidade
 import io.github.andrexagris.rotas.nucleo.Distancias
 import io.github.andrexagris.rotas.nucleo.Encaixador
 import io.github.andrexagris.rotas.nucleo.Encaixe
 import io.github.andrexagris.rotas.nucleo.Geo
+import io.github.andrexagris.rotas.nucleo.OrdemManual
 import io.github.andrexagris.rotas.nucleo.Otimizador
-import io.github.andrexagris.rotas.nucleo.Ponto
-import io.github.andrexagris.rotas.nucleo.Preparacao
-import io.github.andrexagris.rotas.nucleo.PreparacaoException
+import io.github.andrexagris.rotas.nucleo.PontoLink
 import io.github.andrexagris.rotas.nucleo.Problema
 import io.github.andrexagris.rotas.nucleo.ProblemaInvalido
 import io.github.andrexagris.rotas.nucleo.Resultado
-import io.github.andrexagris.rotas.rede.DownloadOverpass
-import io.github.andrexagris.rotas.rede.ErroRede
-import io.github.andrexagris.rotas.rede.EstadoDownload
+import io.github.andrexagris.rotas.nucleo.RotaCarro
+import io.github.andrexagris.rotas.nucleo.Solucao
 import io.github.andrexagris.rotas.rede.Municipio
 import io.github.andrexagris.rotas.rede.Nominatim
-import kotlinx.coroutines.CancellationException
+import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +41,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.File
 
 /** A cidade carregada na memória, com os índices e o desenho do mapa. */
 class CidadeAberta(val salva: CidadeSalva, val cidade: Cidade) {
@@ -54,27 +50,6 @@ class CidadeAberta(val salva: CidadeSalva, val cidade: Cidade) {
     fun y(lat: Double) = cidade.projecao.y(lat)
 }
 
-/** Andamento da preparação de uma cidade, para a tela. */
-sealed class Preparo {
-    abstract val nome: String
-    data class Baixando(override val nome: String, val megabytes: Float) : Preparo()
-    data class Esperando(override val nome: String, val segundos: Int, val tentativa: Int) : Preparo()
-    data class Processando(override val nome: String, val etapa: String, val fracao: Float) : Preparo()
-    data class Erro(override val nome: String, val mensagem: String, val pedido: PedidoPreparo) : Preparo()
-}
-
-/** O que preparar: um município inteiro, uma área desenhada, ou atualizar uma cidade já salva. */
-data class PedidoPreparo(
-    val nome: String,
-    val descricao: String,
-    val relacao: Long,
-    val area: AreaDownload,
-    val sul: Double, val oeste: Double, val norte: Double, val leste: Double,
-    val centroLat: Double, val centroLon: Double,
-    val porArea: Boolean,
-    val substituir: CidadeSalva? = null,
-)
-
 /** Um cálculo feito: as paradas usadas, o resultado e o trajeto de cada carro em cada alternativa. */
 class Calculo(
     val partida: Parada,
@@ -83,11 +58,35 @@ class Calculo(
     /** trajetos[solução][rota] = pontos x, y do caminho inteiro do carro */
     val trajetos: List<List<FloatArray>>,
     val modo: Modo,
+    /** Entrega com volta à partida no fim. */
+    val volta: Boolean = false,
+    /** O problema resolvido, na numeração de [paradas]. */
+    val problema: Problema? = null,
+    /** Trajeto (pontos x, y) de um carro com as paradas nesta ordem. */
+    val tracar: (List<Int>) -> FloatArray = { FloatArray(0) },
 ) {
     val entrega get() = modo.entrega
 }
 
-data class Configuracao(val lotacaoPadrao: Int, val lotacao: Int, val carrosManual: Int, val modo: Modo) {
+/** A ordem que a pessoa montou arrastando, com o trajeto de cada carro. */
+class OrdemFeita(val solucao: Solucao, val trajetos: List<FloatArray>)
+
+/** Os pontos por onde um carro passa, do começo ao fim, para abrir em outro app. */
+fun Calculo.pontosDoCarro(r: RotaCarro): List<PontoLink> {
+    fun ponto(p: Parada) = PontoLink(p.lat, p.lon, p.titulo, p.endereco)
+    val meio = r.paradas.map { ponto(paradas[it]) }; val fixo = ponto(partida)
+    val todos = if (modo.destino) meio + fixo else listOf(fixo) + meio + if (volta) listOf(fixo) else emptyList()
+    // duas paradas seguidas no mesmo ponto (vizinhos no mesmo prédio) são uma só para o motorista
+    val sem = todos.filterIndexed { i, p -> i == 0 || p.lat != todos[i - 1].lat || p.lon != todos[i - 1].lon }
+    return if (sem.size >= 2) sem else todos.take(2)
+}
+
+data class Configuracao(
+    val lotacaoPadrao: Int, val lotacao: Int, val carrosManual: Int, val modo: Modo,
+    /** Escolha da Entrega: terminar de volta na partida. */
+    val voltar: Boolean = false,
+) {
+    val volta get() = modo.entrega && voltar
     val lotacaoAtual get() = if (lotacao > 0) lotacao else lotacaoPadrao
     val entrega get() = modo.entrega
 }
@@ -95,11 +94,14 @@ data class Configuracao(val lotacaoPadrao: Int, val lotacao: Int, val carrosManu
 class Modelo(app: Application) : AndroidViewModel(app) {
     private val banco = Banco.de(app)
     private val ajustes = Ajustes(app)
-    private val pastaCidades = File(app.filesDir, "cidades").apply { mkdirs() }
+    private val pastaCidades = Preparador.pastaCidades(app)
+    private val preparador = Preparador.de(app)
 
     val cidades: StateFlow<List<CidadeSalva>?> = banco.cidades().todas().stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val lugares: StateFlow<List<Lugar>> = banco.lugares().todos().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val paradasTodas: StateFlow<List<Parada>?> = banco.paradas().todas().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val grupos: StateFlow<List<GrupoSalvo>> = banco.grupos().todos().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _aberta = MutableStateFlow<CidadeAberta?>(null)
     val aberta = _aberta.asStateFlow()
@@ -108,10 +110,15 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     private val _erroAbrir = MutableStateFlow<String?>(null)
     val erroAbrir = _erroAbrir.asStateFlow()
 
-    private val _preparo = MutableStateFlow<Preparo?>(null)
-    val preparo = _preparo.asStateFlow()
-    private var trabalhoPreparo: Job? = null
-    private var vezPreparo = 0
+    val preparo = preparador.estado
+    /** A tela do preparo está à frente; false = a pessoa seguiu usando o app enquanto a cidade fica pronta. */
+    private val _vendoPreparo = MutableStateFlow(preparador.estado.value != null)
+    val vendoPreparo = _vendoPreparo.asStateFlow()
+    /** Uma cidade que ficou pronta com a pessoa em outra tela, para avisar. */
+    private val _avisoPronta = MutableStateFlow<CidadeSalva?>(null)
+    val avisoPronta = _avisoPronta.asStateFlow()
+    /** A cidade em uso foi atualizada enquanto um resultado estava aberto: troca o mapa quando ele fechar. */
+    private var trocarDepois: CidadeSalva? = null
 
     private val _config = MutableStateFlow(lerConfig())
     val config = _config.asStateFlow()
@@ -127,13 +134,20 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     val alternativa = _alternativa.asStateFlow()
     private val _vendoResultado = MutableStateFlow(false)
     val vendoResultado = _vendoResultado.asStateFlow()
+    /** Ordem mudada à mão no resultado aberto, ou null se vale a da alternativa escolhida. */
+    private val _ordemFeita = MutableStateFlow<OrdemFeita?>(null)
+    val ordemFeita = _ordemFeita.asStateFlow()
 
     /** A lista ou os ajustes mudaram: o resultado não vale mais. */
-    private fun invalidar() { _calculo.value = null; fecharResultado() }
+    private fun invalidar() { _calculo.value = null; guardarOrdem(null); fecharResultado() }
 
     fun abrirResultado() { if (_calculo.value != null) { _vendoResultado.value = true; ajustes.resultadoEm = System.currentTimeMillis() } }
-    fun fecharResultado() { _vendoResultado.value = false; ajustes.resultadoEm = 0 }
-    fun escolherAlternativa(i: Int) { _alternativa.value = i; ajustes.alternativa = i }
+    fun fecharResultado() {
+        _vendoResultado.value = false; ajustes.resultadoEm = 0
+        trocarDepois?.let { trocarDepois = null; abrir(it) }
+    }
+    /** Mostra uma das soluções calculadas; a ordem feita à mão, se houver, é descartada. */
+    fun escolherAlternativa(i: Int) { _alternativa.value = i; ajustes.alternativa = i; guardarOrdem(null) }
 
     /**
      * Quem copia um endereço vai para o Uber, e o Android pode fechar o Rotas nesse meio tempo: ao voltar (em até
@@ -141,21 +155,23 @@ class Modelo(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun retomarResultado() {
         if (_calculo.value != null || System.currentTimeMillis() - ajustes.resultadoEm > 3 * 3_600_000L) return
-        val alt = ajustes.alternativa; val cop = ajustes.copiadas
+        val alt = ajustes.alternativa; val cop = ajustes.copiadas; val ordem = ajustes.ordemManual
         if (calcular() != null || ajustes.resultadoEm == 0L) return
         escolherAlternativa(alt.coerceIn(0, _calculo.value?.resultado?.solucoes?.lastIndex ?: 0))
+        refazerOrdem(ordem)
         _copiadas.value = cop; ajustes.copiadas = cop
         abrirResultado()
     }
 
     init {
+        viewModelScope.launch { preparador.prontas.collect { aoFicarPronta(it) } }
         viewModelScope.launch {
             val id = ajustes.cidadeAtiva
             if (id != 0L) banco.cidades().porId(id)?.let { abrir(it) }
         }
     }
 
-    private fun lerConfig() = Configuracao(ajustes.lotacaoPadrao, ajustes.lotacao, ajustes.carros, Modo.de(ajustes.modo))
+    private fun lerConfig() = Configuracao(ajustes.lotacaoPadrao, ajustes.lotacao, ajustes.carros, Modo.de(ajustes.modo), ajustes.voltar)
 
     // ---------------- Cidades ----------------
 
@@ -181,94 +197,46 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     suspend fun buscarMunicipios(texto: String): List<Municipio> = withContext(Dispatchers.IO) { Nominatim.buscar(texto) }
 
     fun pedidoMunicipio(m: Municipio) = PedidoPreparo(
-        m.nome, m.estado, m.relacao, AreaDownload.Municipio(m.relacao), m.sul, m.oeste, m.norte, m.leste, m.lat, m.lon, porArea = false,
+        m.nome, m.estado, m.relacao, m.sul, m.oeste, m.norte, m.leste, m.lat, m.lon, porArea = false,
     )
 
     fun pedidoArea(m: Municipio, sul: Double, oeste: Double, norte: Double, leste: Double) = PedidoPreparo(
-        m.nome, "Área escolhida", m.relacao, AreaDownload.Retangulo(sul, oeste, norte, leste), sul, oeste, norte, leste, m.lat, m.lon, porArea = true,
+        m.nome, "Área escolhida", m.relacao, sul, oeste, norte, leste, m.lat, m.lon, porArea = true,
     )
 
     fun pedidoAtualizar(c: CidadeSalva) = PedidoPreparo(
-        c.nome, c.descricao, c.relacao,
-        if (c.porArea) AreaDownload.Retangulo(c.sul, c.oeste, c.norte, c.leste) else AreaDownload.Municipio(c.relacao),
-        c.sul, c.oeste, c.norte, c.leste, c.centroLat, c.centroLon, c.porArea, substituir = c,
+        c.nome, c.descricao, c.relacao, c.sul, c.oeste, c.norte, c.leste, c.centroLat, c.centroLon, c.porArea, substituir = c.id,
     )
 
-    fun preparar(p: PedidoPreparo) {
-        if (trabalhoPreparo?.isActive == true) return
-        val vez = ++vezPreparo
-        // um preparo cancelado ainda pode terminar a etapa em que está: ele não mexe mais na tela
-        fun mostrar(estado: Preparo?) { if (vez == vezPreparo) _preparo.value = estado }
-        trabalhoPreparo = viewModelScope.launch {
-            val bruto = File(getApplication<Application>().cacheDir, "download-overpass-$vez.json")
-            var arquivo: File? = null
-            try {
-                mostrar(Preparo.Baixando(p.nome, 0f))
-                withContext(Dispatchers.IO) {
-                    DownloadOverpass.baixar(p.area, bruto) { e ->
-                        mostrar(
-                            when (e) {
-                                is EstadoDownload.Baixando -> Preparo.Baixando(p.nome, e.bytes / 1_000_000f)
-                                is EstadoDownload.Esperando -> Preparo.Esperando(p.nome, e.segundos, e.tentativa)
-                            },
-                        )
-                    }
-                }
-                mostrar(Preparo.Processando(p.nome, "Lendo os dados baixados", 0f))
-                val nomeArquivo = "cidade-${System.currentTimeMillis()}.rotas"
-                val destino = File(pastaCidades, nomeArquivo).also { arquivo = it }
-                withContext(Dispatchers.Default) {
-                    val cidade = bruto.bufferedReader(Charsets.UTF_8, 1 shl 16).use { r ->
-                        Preparacao.preparar(p.nome, r, bruto.length(), Ponto(p.centroLat, p.centroLon)) { etapa, f ->
-                            ensureActive()
-                            mostrar(Preparo.Processando(p.nome, etapa.texto, etapa.geral(f)))
-                        }
-                    }
-                    mostrar(Preparo.Processando(p.nome, "Salvando o mapa", 0.95f))
-                    cidade.salvar(destino)
-                }
-                bruto.delete()
-                val nova = CidadeSalva(
-                    id = p.substituir?.id ?: 0, nome = p.nome, descricao = p.descricao, relacao = p.relacao,
-                    sul = p.sul, oeste = p.oeste, norte = p.norte, leste = p.leste, porArea = p.porArea,
-                    centroLat = p.centroLat, centroLon = p.centroLon, arquivo = nomeArquivo, bytes = destino.length(),
-                    preparadaEm = System.currentTimeMillis(),
-                )
-                // sem cancelamento no meio: o banco e o arquivo têm que mudar juntos, para a cidade nunca ficar sem mapa
-                val salva = withContext(NonCancellable) {
-                    if (p.substituir != null) banco.cidades().atualizar(nova)
-                    val id = if (p.substituir != null) nova.id else banco.cidades().inserir(nova)
-                    arquivo = null // já é da cidade salva
-                    p.substituir?.let { File(pastaCidades, it.arquivo).delete() }
-                    nova.copy(id = id)
-                }
-                mostrar(null)
-                invalidar()
-                _aberta.value = null
-                abrir(salva)
-            } catch (e: CancellationException) {
-                mostrar(null)
-                throw e
-            } catch (e: ErroRede) {
-                mostrar(Preparo.Erro(p.nome, e.message ?: "Erro no download.", p))
-            } catch (e: PreparacaoException) {
-                mostrar(Preparo.Erro(p.nome, e.message ?: "Erro ao preparar a cidade.", p))
-            } catch (e: OutOfMemoryError) {
-                mostrar(Preparo.Erro(p.nome, "A área é grande demais para este celular. Use \"Escolher área no mapa\" com uma região menor.", p))
-            } catch (e: Exception) {
-                mostrar(Preparo.Erro(p.nome, "Não foi possível preparar a cidade (${e.javaClass.simpleName}). Tente de novo.", p))
-            } finally {
-                bruto.delete()
-                arquivo?.delete()
-            }
-        }
+    /** Começa a preparar em segundo plano; false se já há outra cidade em preparo. */
+    fun preparar(p: PedidoPreparo): Boolean {
+        if (!preparador.iniciar(p)) return false
+        verPreparo(true)
+        return true
     }
 
-    fun cancelarPreparo() { vezPreparo++; trabalhoPreparo?.cancel(); _preparo.value = null }
-    fun fecharErroPreparo() { if (_preparo.value is Preparo.Erro) _preparo.value = null }
+    fun verPreparo(ver: Boolean) { _vendoPreparo.value = ver; preparador.usarAoTerminar = ver }
+    fun cancelarPreparo() { preparador.cancelar(); verPreparo(true) }
+    fun fecharErroPreparo() = preparador.fecharErro()
+    fun vistoAviso() { _avisoPronta.value = null }
+
+    private fun aoFicarPronta(c: CidadeSalva) {
+        val emUso = _aberta.value?.salva?.id
+        if (_vendoPreparo.value || emUso == null) {
+            invalidar()
+            _aberta.value = null
+            abrir(c)
+            return
+        }
+        // a pessoa está usando o app: não muda a tela por baixo dela
+        if (emUso == c.id) { if (_vendoResultado.value) trocarDepois = c else abrir(c) }
+        _avisoPronta.value = c
+        verPreparo(true)
+    }
 
     fun apagarCidade(c: CidadeSalva) {
         viewModelScope.launch {
+            if (trocarDepois?.id == c.id) trocarDepois = null
             banco.cidades().apagar(c)
             File(pastaCidades, c.arquivo).delete()
             if (_aberta.value?.salva?.id == c.id) {
@@ -314,7 +282,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     }
 
     /** O que sai numa limpeza, para o Desfazer: as paradas e as escolhas de carros que valiam para elas. */
-    class ListaAntes(val paradas: List<Parada>, val config: Configuracao)
+    class ListaAntes(val paradas: List<Parada>, val config: Configuracao, val trocar: Boolean = false)
 
     /** Limpa a lista (mantém a partida e os lugares por carro) e devolve o que foi apagado. */
     fun limparParadas(): ListaAntes {
@@ -335,7 +303,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     fun desfazer(antes: ListaAntes) {
         // a lotação padrão pode ter mudado nas Configurações nesse meio tempo: ela fica
         mudarConfig(antes.config.copy(lotacaoPadrao = _config.value.lotacaoPadrao))
-        viewModelScope.launch { banco.paradas().inserirVarias(antes.paradas) }
+        viewModelScope.launch { if (antes.trocar) banco.paradas().substituir(antes.paradas) else banco.paradas().inserirVarias(antes.paradas); invalidar() }
     }
 
     // ---------------- Lugares ----------------
@@ -352,10 +320,48 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     fun apagarLugar(l: Lugar) { viewModelScope.launch { banco.lugares().apagar(l) } }
     fun restaurarLugar(l: Lugar) { viewModelScope.launch { banco.lugares().inserir(l) } }
 
+    // ---------------- Grupos ----------------
+
+    /** Guarda as paradas da lista como um grupo, com nomes e pessoas; com [substituir], troca as de um que já existe. */
+    fun salvarGrupo(nome: String, lista: List<Parada>, substituir: GrupoSalvo? = null) {
+        val itens = lista.mapIndexed { i, p -> ParadaGrupo(grupoId = 0, ordem = i, nome = p.nome, lat = p.lat, lon = p.lon, endereco = p.endereco, pessoas = p.pessoas) }
+        viewModelScope.launch { banco.grupos().gravar(nome, itens, substituir?.grupo?.id) }
+    }
+
+    fun renomearGrupo(g: GrupoSalvo, nome: String) { viewModelScope.launch { banco.grupos().atualizar(g.grupo.copy(nome = nome)) } }
+    fun apagarGrupo(g: GrupoSalvo) { viewModelScope.launch { banco.grupos().apagar(g.grupo.id) } }
+    fun restaurarGrupo(g: GrupoSalvo) { viewModelScope.launch { banco.grupos().gravar(g.nome, g.paradas) } }
+
+    /** As paradas de um grupo que ainda não estão na lista (mesmo nome e mesmo ponto). */
+    fun novasDoGrupo(g: GrupoSalvo): List<ParadaGrupo> = g.paradas.filter { p -> paradas.none { it.nome == p.nome && it.lat == p.lat && it.lon == p.lon } }
+
+    /** Põe o grupo na lista, no lugar das paradas de agora ([trocar]) ou junto com elas. Devolve como estava, para o Desfazer. */
+    fun usarGrupo(g: GrupoSalvo, trocar: Boolean): ListaAntes {
+        val antes = ListaAntes(paradasTodas.value.orEmpty(), _config.value, trocar = true)
+        val novas = if (trocar) g.paradas else novasDoGrupo(g)
+        if (trocar) mudarConfig(antes.config.copy(carrosManual = 0))
+        viewModelScope.launch {
+            val primeira = if (trocar) 0 else maxOf(0, banco.paradas().maiorOrdem() + 1)
+            val lista = novas.mapIndexed { i, p -> Parada(ordem = primeira + i, nome = p.nome, lat = p.lat, lon = p.lon, endereco = p.endereco, pessoas = p.pessoas) }
+            if (trocar) banco.paradas().substituir(antes.paradas.filter { it.partida } + lista) else banco.paradas().inserirVarias(lista)
+            invalidar()
+        }
+        return antes
+    }
+
+    /** Põe várias paradas de uma vez no fim da lista (a lista de endereços colada). */
+    fun adicionarVarias(novas: List<Parada>) {
+        viewModelScope.launch {
+            val primeira = maxOf(0, banco.paradas().maiorOrdem() + 1)
+            banco.paradas().inserirVarias(novas.mapIndexed { i, p -> p.copy(id = 0, ordem = primeira + i) })
+            invalidar()
+        }
+    }
+
     // ---------------- Carros e lotação ----------------
 
     fun mudarConfig(c: Configuracao) {
-        ajustes.lotacaoPadrao = c.lotacaoPadrao; ajustes.lotacao = c.lotacao; ajustes.carros = c.carrosManual; ajustes.modo = c.modo.chave
+        ajustes.lotacaoPadrao = c.lotacaoPadrao; ajustes.lotacao = c.lotacao; ajustes.carros = c.carrosManual; ajustes.modo = c.modo.chave; ajustes.voltar = c.voltar
         _config.value = c
         invalidar()
     }
@@ -366,24 +372,28 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         return Otimizador.carrosMinimos(
             IntArray(lista.size) { lista[it].pessoas }, cfg.lotacaoAtual,
             IntArray(lista.size) { lista[it].trava }, BooleanArray(lista.size) { !cfg.modo.destino && lista[it].ultima },
+            IntArray(lista.size) { lista[it].posicao },
+        )
+    }
+
+    /** O problema desta lista, com a matriz de distâncias [d] (vazia quando só se quer conferir as travas e a lotação). */
+    private fun problema(d: Array<DoubleArray>, lista: List<Parada>, cfg: Configuracao): Problema {
+        val n = lista.size
+        return Problema(
+            d, IntArray(n) { if (cfg.entrega) 1 else lista[it].pessoas }, carrosEmUso(lista, cfg), if (cfg.entrega) Int.MAX_VALUE else cfg.lotacaoAtual,
+            travas = IntArray(n) { if (cfg.entrega) 0 else lista[it].trava },
+            ultimas = BooleanArray(n) { !cfg.modo.destino && lista[it].ultima },
+            destino = cfg.modo.destino, posicoes = IntArray(n) { lista[it].posicao }, volta = cfg.volta, nomes = lista.map { it.titulo },
         )
     }
 
     fun carrosEmUso(lista: List<Parada> = paradas, cfg: Configuracao = _config.value): Int =
         if (cfg.entrega) 1 else if (cfg.carrosManual > 0) cfg.carrosManual.coerceAtMost(maxOf(1, lista.size)) else carrosAutomaticos(lista, cfg)
 
-    /** O que impede o grupo de caber nos carros, para avisar já na lista; null se está tudo certo. */
+    /** O que impede o cálculo (o grupo não cabe nos carros, travas que se contradizem), para avisar já na lista; null se está tudo certo. */
     fun avisoDosCarros(lista: List<Parada>, cfg: Configuracao): String? {
-        if (lista.isEmpty() || cfg.entrega) return null
-        return try {
-            Otimizador.validarGrupo(
-                Problema(
-                    emptyArray(), IntArray(lista.size) { lista[it].pessoas }, carrosEmUso(lista, cfg), cfg.lotacaoAtual,
-                    IntArray(lista.size) { lista[it].trava }, BooleanArray(lista.size) { !cfg.modo.destino && lista[it].ultima }, cfg.modo.destino,
-                ),
-            )
-            null
-        } catch (e: ProblemaInvalido) { e.message }
+        if (lista.isEmpty()) return null
+        return try { Otimizador.validarGrupo(problema(emptyArray(), lista, cfg)); null } catch (e: ProblemaInvalido) { e.message }
     }
 
     /** O tipo usado da última vez, ou null se nenhum foi escolhido ainda. */
@@ -415,23 +425,17 @@ class Modelo(app: Application) : AndroidViewModel(app) {
                 }
                 val dist = Distancias(c)
                 val m = dist.matriz(pontos)
-                val ultimas = BooleanArray(lista.size) { !cfg.modo.destino && lista[it].ultima }
-                val problema = if (cfg.entrega) Problema(m.d, IntArray(lista.size) { 1 }, 1, Int.MAX_VALUE, ultimas = ultimas)
-                else Problema(
-                    m.d, IntArray(lista.size) { lista[it].pessoas }, carrosEmUso(lista, cfg), cfg.lotacaoAtual,
-                    IntArray(lista.size) { lista[it].trava }, ultimas, destino = cfg.modo.destino,
-                )
+                val problema = problema(m.d, lista, cfg)
                 val r = try { Otimizador.resolver(problema) } catch (e: ProblemaInvalido) { return@withContext e.message }
-                val trajetos = r.solucoes.map { s ->
-                    s.rotas.map { rota ->
-                        // pontos na ordem do trajeto: partida → paradas, ou paradas → destino
-                        val nos = if (problema.destino) rota.paradas.map { it + 1 } + 0 else listOf(0) + rota.paradas.map { it + 1 }
-                        val pts = ArrayList<Float>()
-                        for (k in 0 until nos.size - 1) dist.geometria(m.caminho(nos[k], nos[k + 1])!!).forEach { pts.add(it) }
-                        pts.toFloatArray()
-                    }
+                fun tracar(ordem: List<Int>): FloatArray {
+                    // pontos na ordem do trajeto: partida → paradas (→ partida, com a volta), ou paradas → destino
+                    val nos = if (problema.destino) ordem.map { it + 1 } + 0 else listOf(0) + ordem.map { it + 1 } + if (problema.volta) listOf(0) else emptyList()
+                    val pts = ArrayList<Float>()
+                    for (k in 0 until nos.size - 1) dist.geometria(m.caminho(nos[k], nos[k + 1])!!).forEach { pts.add(it) }
+                    return pts.toFloatArray()
                 }
-                _calculo.value = Calculo(partida, lista, r, trajetos, cfg.modo)
+                val trajetos = r.solucoes.map { s -> s.rotas.map { tracar(it.paradas) } }
+                _calculo.value = Calculo(partida, lista, r, trajetos, cfg.modo, cfg.volta, problema, ::tracar)
                 _copiadas.value = emptySet(); ajustes.copiadas = emptySet()
                 escolherAlternativa(0)
                 null
@@ -442,13 +446,13 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Muda as travas da parada (carro e/ou última). Se já há um resultado, recalcula na hora; se as travas
+     * Muda as travas da parada (carro, última e/ou posição). Se já há um resultado, recalcula na hora; se as travas
      * deixarem a divisão impossível, desfaz a mudança e devolve o motivo.
      */
-    suspend fun mudarTravas(p: Parada, trava: Int? = null, ultima: Boolean? = null): String? {
+    suspend fun mudarTravas(p: Parada, trava: Int? = null, ultima: Boolean? = null, posicao: Int? = null): String? {
         // a parada pode vir de um cálculo antigo: parte do que está gravado agora
         val atual = banco.paradas().lista().firstOrNull { it.id == p.id } ?: return null
-        banco.paradas().atualizar(atual.copy(trava = trava ?: atual.trava, ultima = ultima ?: atual.ultima))
+        banco.paradas().atualizar(atual.copy(trava = trava ?: atual.trava, ultima = ultima ?: atual.ultima, posicao = posicao ?: atual.posicao))
         if (_calculo.value == null) return null
         val erro = calcular()
         if (erro != null) banco.paradas().atualizar(atual)
@@ -457,17 +461,64 @@ class Modelo(app: Application) : AndroidViewModel(app) {
 
     /** Solta todas as travas da lista e devolve as paradas como estavam, para o Desfazer. */
     fun destravarTodas(): List<Parada> {
-        val antes = paradas.filter { it.trava != 0 || it.ultima }
-        viewModelScope.launch { banco.paradas().atualizarVarias(antes.map { it.copy(trava = 0, ultima = false) }); invalidar() }
+        val antes = paradas.filter { it.trava != 0 || it.ultima || it.posicao != 0 }
+        viewModelScope.launch { banco.paradas().atualizarVarias(antes.map { it.copy(trava = 0, ultima = false, posicao = 0) }); invalidar() }
         return antes
     }
 
     fun restaurarTravas(antes: List<Parada>) {
         viewModelScope.launch {
             val agora = banco.paradas().lista().associateBy { it.id }
-            banco.paradas().atualizarVarias(antes.mapNotNull { a -> agora[a.id]?.copy(trava = a.trava, ultima = a.ultima) })
+            banco.paradas().atualizarVarias(antes.mapNotNull { a -> agora[a.id]?.copy(trava = a.trava, ultima = a.ultima, posicao = a.posicao) })
             invalidar()
         }
+    }
+
+    // ---------------- Ordem manual ----------------
+
+    /**
+     * Leva a parada da posição [de] para a [para] no [carro], a partir da ordem que está na tela. Devolve o motivo se
+     * uma trava não deixa. Se a ordem ficar igual à de uma das soluções calculadas, volta a ser ela.
+     */
+    fun moverParada(carro: Int, de: Int, para: Int): String? {
+        val calc = _calculo.value ?: return null
+        val p = calc.problema ?: return null
+        val base = _ordemFeita.value?.solucao ?: calc.resultado.solucoes[_alternativa.value]
+        val rota = base.rotas.firstOrNull { it.carro == carro } ?: return null
+        if (de == para || de !in rota.paradas.indices || para !in rota.paradas.indices) return null
+        val ordem = OrdemManual.mover(rota.paradas, de, para)
+        OrdemManual.travaContrariada(p, ordem)?.let { return it }
+        aplicarOrdem(calc, OrdemManual.comOrdem(p, base, carro, ordem))
+        return null
+    }
+
+    fun voltarAMelhorOrdem() = escolherAlternativa(0)
+
+    private fun aplicarOrdem(calc: Calculo, s: Solucao) {
+        val igual = calc.resultado.solucoes.indexOfFirst { it.rotas.map { r -> r.carro to r.paradas } == s.rotas.map { r -> r.carro to r.paradas } }
+        if (igual >= 0) { escolherAlternativa(igual); return }
+        guardarOrdem(OrdemFeita(s, s.rotas.map { calc.tracar(it.paradas) }))
+    }
+
+    private fun guardarOrdem(o: OrdemFeita?) {
+        _ordemFeita.value = o
+        val c = _calculo.value
+        ajustes.ordemManual = if (o == null || c == null) "" else o.solucao.rotas.joinToString(";") { r -> "${r.carro}:${r.paradas.joinToString(",") { "${c.paradas[it].id}" }}" }
+    }
+
+    /** Refaz a ordem gravada, se ela ainda serve para o cálculo de agora. */
+    private fun refazerOrdem(texto: String) {
+        val calc = _calculo.value ?: return
+        val p = calc.problema ?: return
+        if (texto.isEmpty()) return
+        val indice = calc.paradas.withIndex().associate { (i, x) -> x.id to i }
+        val rotas = texto.split(';').map { t ->
+            val carro = t.substringBefore(':').toIntOrNull() ?: return
+            val ordem = t.substringAfter(':').split(',').map { indice[it.toLongOrNull()] ?: return }
+            RotaCarro(carro, ordem, Otimizador.custo(p, ordem))
+        }
+        if (rotas.flatMap { it.paradas }.sorted() != calc.paradas.indices.toList() || rotas.any { OrdemManual.travaContrariada(p, it.paradas) != null }) return
+        aplicarOrdem(calc, Solucao(rotas, rotas.sumOf { it.metros }))
     }
 
     fun marcarCopiada(id: Long) { _copiadas.value = _copiadas.value + id; ajustes.copiadas = _copiadas.value }
@@ -475,20 +526,32 @@ class Modelo(app: Application) : AndroidViewModel(app) {
     // ---------------- Backup ----------------
 
     suspend fun exportar(uri: Uri) = withContext(Dispatchers.IO) {
+        val texto = textoBackup()
+        getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(texto.toByteArray()) }
+            ?: throw java.io.IOException("Não foi possível gravar o arquivo.")
+    }
+
+    internal suspend fun textoBackup(): String {
         val o = JSONObject()
-        o.put("app", "Rotas"); o.put("versao", 1)
+        o.put("app", "Rotas"); o.put("versao", 2)
         o.put("lugares", JSONArray().apply {
             banco.lugares().lista().forEach { put(JSONObject().put("nome", it.nome).put("lat", it.lat).put("lon", it.lon).put("endereco", it.endereco)) }
         })
         o.put("paradas", JSONArray().apply {
             banco.paradas().lista().forEach {
                 put(JSONObject().put("ordem", it.ordem).put("nome", it.nome).put("lat", it.lat).put("lon", it.lon)
-                    .put("endereco", it.endereco).put("pessoas", it.pessoas).put("trava", it.trava).put("ultima", it.ultima))
+                    .put("endereco", it.endereco).put("pessoas", it.pessoas).put("trava", it.trava).put("ultima", it.ultima).put("posicao", it.posicao))
+            }
+        })
+        o.put("grupos", JSONArray().apply {
+            banco.grupos().lista().forEach { g ->
+                put(JSONObject().put("nome", g.nome).put("paradas", JSONArray().apply {
+                    g.paradas.forEach { put(JSONObject().put("nome", it.nome).put("lat", it.lat).put("lon", it.lon).put("endereco", it.endereco).put("pessoas", it.pessoas)) }
+                }))
             }
         })
         o.put("ajustes", JSONObject(ajustes.exportar()))
-        getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(o.toString(2).toByteArray()) }
-            ?: throw java.io.IOException("Não foi possível gravar o arquivo.")
+        return o.toString(2)
     }
 
     /** Lê e confere o arquivo inteiro, sem mudar nada ainda. */
@@ -498,12 +561,18 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         Backup.ler(texto)
     }
 
-    /** Junta os lugares (sem repetir) e, com [comParadas], troca a lista de paradas e os ajustes pelos do arquivo. */
+    /** Junta os lugares e os grupos (sem repetir) e, com [comParadas], troca a lista de paradas e os ajustes pelos do arquivo. */
     suspend fun importar(b: Backup, comParadas: Boolean): String {
         val existentes = banco.lugares().lista().map { Triple(it.nome, it.lat, it.lon) }.toSet()
         val novos = b.lugares.filter { Triple(it.nome, it.lat, it.lon) !in existentes }.distinctBy { Triple(it.nome, it.lat, it.lon) }
         banco.lugares().inserirVarios(novos)
         val lugares = "${novos.size} ${if (novos.size == 1) "lugar novo" else "lugares novos"}"
+            .let { l ->
+                val jaTem = banco.grupos().lista()
+                val gruposNovos = b.grupos.filter { g -> jaTem.none { it.mesmoConteudo(g) } }
+                gruposNovos.forEach { banco.grupos().gravar(it.nome, it.paradas) }
+                if (b.grupos.isEmpty()) l else "$l, ${gruposNovos.size} ${if (gruposNovos.size == 1) "grupo novo" else "grupos novos"}"
+            }
         if (!comParadas) return "Backup importado: $lugares."
         if (b.paradas.isNotEmpty()) banco.paradas().substituir(b.paradas)
         ajustes.importar(b.ajustes)
@@ -515,7 +584,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
 }
 
 /** Conteúdo de um arquivo de backup, já conferido. */
-class Backup(val lugares: List<Lugar>, val paradas: List<Parada>, val ajustes: Map<String, Any?>) {
+class Backup(val lugares: List<Lugar>, val paradas: List<Parada>, val ajustes: Map<String, Any?>, val grupos: List<GrupoSalvo> = emptyList()) {
     companion object {
         /** Lança IOException com uma mensagem clara se o arquivo não é um backup ou está estragado. */
         fun ler(texto: String): Backup {
@@ -527,11 +596,20 @@ class Backup(val lugares: List<Lugar>, val paradas: List<Parada>, val ajustes: M
                     Parada(
                         ordem = it.getInt("ordem"), nome = it.optString("nome"), lat = lat(it), lon = lon(it), endereco = it.optString("endereco"),
                         pessoas = it.optInt("pessoas", 1).coerceIn(1, 20), trava = it.optInt("trava", 0).coerceIn(0, 40), ultima = it.optBoolean("ultima", false),
+                        posicao = it.optInt("posicao", 0).coerceIn(0, Otimizador.LIMITE_PARADAS),
                     )
                 }
                 if (paradas.count { it.partida } > 1) throw JSONException("mais de uma partida")
+                val grupos = itens(o, "grupos") { g ->
+                    GrupoSalvo(
+                        Grupo(nome = g.getString("nome")),
+                        itens(g, "paradas") {
+                            ParadaGrupo(grupoId = 0, ordem = 0, nome = it.optString("nome"), lat = lat(it), lon = lon(it), endereco = it.optString("endereco"), pessoas = it.optInt("pessoas", 1).coerceIn(1, 20))
+                        }.mapIndexed { i, p -> p.copy(ordem = i) },
+                    )
+                }.filter { it.soltas.isNotEmpty() }
                 val a = o.optJSONObject("ajustes")
-                return Backup(lugares, paradas, a?.keys()?.asSequence()?.associateWith { a.opt(it) }.orEmpty())
+                return Backup(lugares, paradas, a?.keys()?.asSequence()?.associateWith { a.opt(it) }.orEmpty(), grupos)
             } catch (e: JSONException) {
                 throw java.io.IOException("O backup está incompleto ou estragado. Nada foi mudado.")
             }

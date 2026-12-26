@@ -1,12 +1,13 @@
 package io.github.andrexagris.rotas
 
 import io.github.andrexagris.rotas.dados.Lugar
+import io.github.andrexagris.rotas.dados.ParadaGrupo
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
 
 class BackupTest : BaseTelas() {
     private val bom = """{"app":"Rotas","versao":1,"lugares":[{"nome":"Casa","lat":-26.3,"lon":-48.8,"endereco":"Rua A, 1"},{"nome":"UDESC","lat":-26.2,"lon":-48.9,"endereco":"Rua B, 2"}],
@@ -38,6 +39,26 @@ class BackupTest : BaseTelas() {
             assertEquals(listOf("UDESC", "Ana"), banco.paradas().lista().map { it.nome })
             assertEquals(6, ajustes.lotacaoPadrao)
             assertEquals(2, banco.lugares().lista().size)
+        }
+    }
+
+    @Test fun backupComGruposPosicaoEVolta() {
+        prepararCidade()
+        ajustes.voltar = true
+        gravar(listOf(parada(-1, "Loja", 0.0, 0.0), parada(0, "A", 100.0, 0.0, posicao = 1)))
+        runBlocking { banco.grupos().gravar("Amigos", listOf(ParadaGrupo(grupoId = 0, ordem = 0, nome = "Ana", lat = -26.3, lon = -48.8, endereco = "Rua A, 1", pessoas = 3))) }
+        val m = Modelo(app)
+        runBlocking {
+            val texto = m.textoBackup()
+            val b = Backup.ler(texto)
+            assertEquals(1, b.paradas.last().posicao); assertEquals(3, b.grupos.single().pessoas)
+            // o mesmo backup de novo não repete o grupo
+            assertEquals("Backup importado: 0 lugares novos, 0 grupos novos.", m.importar(b, comParadas = false))
+            val g = banco.grupos().lista().single()
+            banco.grupos().apagar(g.grupo.id); ajustes.voltar = false
+            m.importar(b, comParadas = true)
+            assertEquals("Amigos", banco.grupos().lista().single().nome)
+            assertTrue(ajustes.voltar); assertEquals(1, banco.paradas().lista().last().posicao)
         }
     }
 }

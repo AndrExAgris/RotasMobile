@@ -45,5 +45,9 @@ object Icones {
     val Pacote by lazy { tabler("package", "M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5", "M12 12l8 -4.5", "M12 12l0 9", "M12 12l-8 -4.5", "M16 5.25l-8 4.5") }
     val Conferido by lazy { tabler("check", "M5 12l5 5l10 -10") }
     val Trocar by lazy { tabler("arrows-exchange", "M7 10h14l-4 -4", "M17 14h-14l4 4") }
+    /** Parada travada numa posição. */
+    val Fixar by lazy { tabler("pinned", "M9 4v6l-2 4v2h10v-2l-2 -4v-6", "M12 16l0 5", "M8 4l8 0") }
+    val Lista by lazy { tabler("clipboard-list", "M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2", "M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2", "M9 12l.01 0", "M13 12l2 0", "M9 16l.01 0", "M13 16l2 0") }
+    val VoltarPartida by lazy { tabler("arrow-back-up", "M9 14l-4 -4l4 -4", "M5 10h11a4 4 0 1 1 0 8h-1") }
     val Pessoas by lazy { tabler("users", "M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0", "M3 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2", "M16 3.13a4 4 0 0 1 0 7.75", "M21 21v-2a4 4 0 0 0 -3 -3.85") }
 }

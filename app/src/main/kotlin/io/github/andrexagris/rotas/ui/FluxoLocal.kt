@@ -15,19 +15,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import io.github.andrexagris.opendesign.OdAjuda
 import io.github.andrexagris.opendesign.OdBotao
 import io.github.andrexagris.opendesign.OdBotaoIcone
 import io.github.andrexagris.opendesign.OdEspacos
@@ -62,12 +63,12 @@ import io.github.andrexagris.opendesign.OdLinhaInterruptor
 import io.github.andrexagris.opendesign.OdTelaApp
 import io.github.andrexagris.opendesign.OdTema
 import io.github.andrexagris.opendesign.OdTipoBotao
-import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.opendesign.OdTituloSecao
-import io.github.andrexagris.opendesign.OdAjuda
+import io.github.andrexagris.opendesign.OdToasts
 import io.github.andrexagris.rotas.CidadeAberta
 import io.github.andrexagris.rotas.Modelo
 import io.github.andrexagris.rotas.Modo
+import io.github.andrexagris.rotas.dados.GrupoSalvo
 import io.github.andrexagris.rotas.dados.Lugar
 import io.github.andrexagris.rotas.dados.Parada
 import io.github.andrexagris.rotas.mapa.Arrastavel
@@ -90,6 +91,8 @@ sealed class Objetivo(val chave: String) {
     data object Partida : Objetivo("partida")
     data object NovaParada : Objetivo("parada")
     data object NovoLugar : Objetivo("lugar")
+    /** Várias paradas de uma vez, de uma lista de endereços colada. */
+    data object VariasParadas : Objetivo("varias")
     /** Um ponto já marcado no mapa (tocar e segurar): só falta confirmar. */
     data class ParadaEm(val lat: Double, val lon: Double) : Objetivo("em:$lat:$lon")
     data class PosicaoParada(val parada: Parada) : Objetivo("posParada:${parada.id}")
@@ -101,6 +104,7 @@ sealed class Objetivo(val chave: String) {
             chave == Partida.chave -> Partida
             chave == NovaParada.chave -> NovaParada
             chave == NovoLugar.chave -> NovoLugar
+            chave == VariasParadas.chave -> VariasParadas
             chave.startsWith("em:") -> chave.split(':').let { ParadaEm(it[1].toDouble(), it[2].toDouble()) }
             chave.startsWith("posParada:") -> paradas.firstOrNull { "${it.id}" == chave.substringAfter(':') }?.let { PosicaoParada(it) }
             else -> lugares.firstOrNull { "${it.id}" == chave.substringAfter(':') }?.let { PosicaoLugar(it) }
@@ -123,8 +127,9 @@ private val LocalSaver = listSaver<Local?, Any>(
  * o mapa com o pino, o nome e as pessoas. Um lugar salvo entra direto, com um toque.
  */
 @Composable
-fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts: OdToasts, aoFechar: () -> Unit) {
+fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts: OdToasts, aoColarLista: () -> Unit, aoFechar: () -> Unit) {
     val c = aberta.cidade
+    var usarGrupo by remember { mutableStateOf<GrupoSalvo?>(null) }
     val lugares by modelo.lugares.collectAsState()
     val todas by modelo.paradasTodas.collectAsState()
     val config by modelo.config.collectAsState()
@@ -172,7 +177,7 @@ fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts:
             is Objetivo.PosicaoLugar -> { modelo.atualizarLugar(objetivo.lugar.copy(lat = p.lat, lon = p.lon, endereco = l.endereco)); toasts.mostrar("Posição do lugar ajustada.") }
             Objetivo.Partida -> modelo.definirPartida(nome, p.lat, p.lon, l.endereco)
             Objetivo.NovaParada, is Objetivo.ParadaEm -> modelo.adicionarParada(nome, p.lat, p.lon, l.endereco, pessoas)
-            Objetivo.NovoLugar -> {}
+            Objetivo.NovoLugar, Objetivo.VariasParadas -> {}
         }
         if (salvar || objetivo == Objetivo.NovoLugar) {
             modelo.salvarLugar(nome, p.lat, p.lon, l.endereco)
@@ -189,7 +194,8 @@ fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts:
                     lugares = if (objetivo == Objetivo.NovoLugar) emptyList() else lugares,
                     escolhidos = if (novaParada) todas.orEmpty().filter { !it.partida } else null,
                     aoUsarLugar = ::usarLugar, aoLocalizar = { local = it; passo = Passo.Mapa },
-                    aoMapa = { local = null; passo = Passo.Mapa }, aoLocalizacao = { passo = Passo.Localizacao }, aoFechar = aoFechar,
+                    aoMapa = { local = null; passo = Passo.Mapa }, aoLocalizacao = { passo = Passo.Localizacao }, aoColarLista = aoColarLista,
+                    grupos = if (novaParada) modelo.grupos.collectAsState().value else emptyList(), aoUsarGrupo = { usarGrupo = it }, aoFechar = aoFechar,
                 )
                 Passo.Localizacao -> PassoLocalizacao(aberta, oQue, aoAchar = { l -> local = l; passo = Passo.Mapa }, aoVoltar = { voltar() })
                 Passo.Mapa -> PassoMapa(
@@ -199,6 +205,7 @@ fun FluxoLocal(objetivo: Objetivo, modelo: Modelo, aberta: CidadeAberta, toasts:
             }
         }
     }
+    usarGrupo?.let { g -> UsarGrupo(modelo, g, toasts, aoFechar = { usarGrupo = null }, aoUsar = aoFechar) }
 }
 
 /** A parada veio deste lugar salvo (mesmo ponto)? */
@@ -210,7 +217,8 @@ private fun PassoBusca(
     aberta: CidadeAberta, objetivo: Objetivo, texto: String, aoDigitar: (String) -> Unit, lugares: List<Lugar>,
     /** Paradas já na lista (os lugares delas aparecem marcados), ou null quando se escolhe um lugar só. */
     escolhidos: List<Parada>?,
-    aoUsarLugar: (Lugar) -> Unit, aoLocalizar: (Local) -> Unit, aoMapa: () -> Unit, aoLocalizacao: () -> Unit, aoFechar: () -> Unit,
+    aoUsarLugar: (Lugar) -> Unit, aoLocalizar: (Local) -> Unit, aoMapa: () -> Unit, aoLocalizacao: () -> Unit,
+    aoColarLista: () -> Unit, grupos: List<GrupoSalvo>, aoUsarGrupo: (GrupoSalvo) -> Unit, aoFechar: () -> Unit,
 ) {
     val c = OdTema.cores
     val procura = texto.trim().length >= 2
@@ -252,6 +260,7 @@ private fun PassoBusca(
                 Bloco {
                     LinhaLista("Tocar no mapa", subtitulo = "Marque o ponto com o dedo", aoClicar = aoMapa, inicio = { Icon(Icones.Toque, null, Modifier.size(22.dp)) }) { Icon(OdIcones.Seta, null, Modifier.size(18.dp)) }
                     LinhaLista("Minha localização", subtitulo = "Usa o GPS do celular", aoClicar = aoLocalizacao, inicio = { Icon(Icones.Localizacao, null, Modifier.size(22.dp)) }) { Icon(OdIcones.Seta, null, Modifier.size(18.dp)) }
+                    if (objetivo == Objetivo.NovaParada) LinhaLista("Colar uma lista", subtitulo = "Vários endereços, um por linha", aoClicar = aoColarLista, inicio = { Icon(Icones.Lista, null, Modifier.size(22.dp)) }) { Icon(OdIcones.Seta, null, Modifier.size(18.dp)) }
                 }
             }
             if (lugaresVistos.isNotEmpty()) item("lugares") {
@@ -265,6 +274,16 @@ private fun PassoBusca(
                                 l.nome, Modifier.semantics { if (escolhidos != null) selected = marcado }, subtitulo = l.endereco, aoClicar = { aoUsarLugar(l) },
                                 inicio = { Icon(if (marcado) OdIcones.EstrelaCheia else OdIcones.Estrela, null, Modifier.size(22.dp), tint = if (marcado) c.primaria.texto else c.texto) },
                             ) { if (escolhidos != null) Icon(if (marcado) Icones.Conferido else OdIcones.Somar, null, Modifier.size(20.dp), tint = if (marcado) c.primaria.texto else c.texto2) }
+                        }
+                    }
+                }
+            }
+            if (!procura && grupos.isNotEmpty()) item("grupos") {
+                Column(verticalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
+                    OdTituloSecao("Grupos de paradas")
+                    Bloco {
+                        grupos.forEach { g ->
+                            LinhaLista(g.nome, subtitulo = resumoGrupo(g), aoClicar = { aoUsarGrupo(g) }, inicio = { Icon(Icones.Pessoas, null, Modifier.size(22.dp)) }) { Icon(OdIcones.Somar, null, Modifier.size(20.dp), tint = c.texto2) }
                         }
                     }
                 }
