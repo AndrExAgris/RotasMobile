@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -102,6 +103,7 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
     var foco by remember(calculo, alt) { mutableStateOf<Int?>(null) }
     val camera = remember { CameraMapa() }
     val folha = rememberEstadoFolha()
+    val grupo = remember { GrupoArrasto() }
     val dens = LocalDensity.current
     var folhaPx by remember { mutableFloatStateOf(0f) }
     val topoStatus = WindowInsets.statusBars.getTop(dens).toFloat()
@@ -279,6 +281,8 @@ fun TelaResultado(modelo: Modelo, aberta: CidadeAberta, calculo: Calculo, toasts
                 emFoco = foco == r.carro, aoFocar = if (sol.rotas.size > 1) ({ foco = if (foco == r.carro) null else r.carro }) else null,
                 folha = folha, lista = lista,
                 aoMover = { de, para -> modelo.moverParada(r.carro, de, para)?.let { toasts.mostrar(it, OdTipoToast.Aviso) } },
+                grupo = grupo, outrosCarros = sol.rotas.map { it.carro } - r.carro,
+                aoTrocar = { de, carro, lugar -> modelo.moverParaCarro(r.carro, de, carro, lugar)?.let { toasts.mostrar(it, OdTipoToast.Aviso) } },
                 aoMaps = { abrirNoMaps(r) }, aoUber = { abrirNoUber(r) },
             )
         }
@@ -364,12 +368,15 @@ private fun CartaoCarro(
     agora: (Parada) -> Parada, aoTocar: (Parada) -> Unit,
     copiadas: Set<Long>, proxima: Long?, aoCopiar: (Parada) -> Unit, aoCopiarPonto: () -> Unit, aoCopiarFim: () -> Unit,
     emFoco: Boolean, aoFocar: (() -> Unit)?,
-    folha: EstadoFolha, lista: LazyListState, aoMover: (de: Int, para: Int) -> Unit, aoMaps: () -> Unit, aoUber: () -> Unit,
+    folha: EstadoFolha, lista: LazyListState, aoMover: (de: Int, para: Int) -> Unit,
+    grupo: GrupoArrasto, outrosCarros: List<Int>, aoTrocar: (de: Int, carro: Int, lugar: Int?) -> Unit, aoMaps: () -> Unit, aoUber: () -> Unit,
 ) {
     val c = OdTema.cores
     val modo = calculo.modo
     Column(
-        Modifier.fillMaxWidth().background(c.superficieAlta, RoundedCornerShape(OdRaios.painel)).padding(vertical = OdEspacos.e3),
+        Modifier.cartaoDoGrupo(grupo, r.carro).fillMaxWidth().background(c.superficieAlta, RoundedCornerShape(OdRaios.painel))
+            .then(if (grupo.recebe(r.carro)) Modifier.border(2.dp, c.primaria.cor, RoundedCornerShape(OdRaios.painel)) else Modifier)
+            .padding(vertical = OdEspacos.e3),
         verticalArrangement = Arrangement.spacedBy(OdEspacos.e1),
     ) {
         Row(
@@ -402,7 +409,7 @@ private fun CartaoCarro(
                     TextosParada(calculo.partida.titulo, "Partida")
                 }
             }
-            ListaArrastavel(paradas.size, folha, lista, aoMover) { i, arrastar ->
+            ListaArrastavel(paradas.size, folha, lista, aoMover, grupo, r.carro, outrosCarros, aoTrocar) { i, arrastar ->
                 val p = paradas[i]
                 val k = i + if (modo.destino) 0 else 1
                 val copiada = p.id in copiadas
@@ -433,7 +440,7 @@ private fun CartaoCarro(
                 }
             }
         }
-        if (paradas.size > 1) OdAjuda("Para mudar a ordem, segure uma parada e arraste.", Modifier.padding(horizontal = OdEspacos.e4))
+        if (paradas.size > 1) OdAjuda(if (outrosCarros.isEmpty()) "Para mudar a ordem, segure uma parada e arraste." else "Segure uma parada e arraste para mudar a ordem ou levar para outro carro.", Modifier.padding(horizontal = OdEspacos.e4))
         Row(Modifier.padding(horizontal = OdEspacos.e4).padding(top = OdEspacos.e2), horizontalArrangement = Arrangement.spacedBy(OdEspacos.e2)) {
             val oQue = if (mostrarCarro) "o carro ${r.carro}" else "a entrega"
             OdBotao("Google Maps", aoMaps, Modifier.weight(1.5f).semantics { contentDescription = "Abrir $oQue no Google Maps" }, OdTipoBotao.Contornado)

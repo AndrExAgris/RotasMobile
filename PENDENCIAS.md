@@ -20,6 +20,5 @@ Itens adiados e ideias para depois.
 - **Trava num carro que não existe mais**: hoje o app avisa. A alternativa seria aumentar os carros sozinho.
 - **Uber com várias paradas**: o link segue a documentação do Uber, mas ela não diz quantas paradas o app aceita e pede um cadastro (`client_id`) que o Rotas não usa. Precisa de teste no celular. Se não funcionar, tirar o botão ou abrir só com a primeira parada.
 - **Servidor principal do mapa**: o wiki do OpenStreetMap desaconselha usar o `overpass-api.de` em aplicativos que só consomem os dados. Com poucos usuários não há problema; se o app crescer, pôr o servidor reserva como principal ou oferecer cidades já prontas para baixar.
-- **Arrastar uma parada para outro carro**: hoje a ordem manual muda só dentro do carro. Para mudar de carro existe a trava.
 - **Ditar a lista de endereços por voz**.
 - **Partida no grupo salvo**: o grupo guarda só as paradas. Poderia guardar também a partida ou o destino.

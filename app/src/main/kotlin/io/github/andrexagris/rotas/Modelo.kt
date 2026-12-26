@@ -492,6 +492,21 @@ class Modelo(app: Application) : AndroidViewModel(app) {
         return null
     }
 
+    /**
+     * Leva a parada da posição [de] do [carro] para o carro [para], no [lugar] ou, sem ele, onde o total fica menor.
+     * Devolve o motivo se não couber ou se uma trava não deixa.
+     */
+    fun moverParaCarro(carro: Int, de: Int, para: Int, lugar: Int? = null): String? {
+        val calc = _calculo.value ?: return null
+        val p = calc.problema ?: return null
+        val base = _ordemFeita.value?.solucao ?: calc.resultado.solucoes[_alternativa.value]
+        val parada = base.rotas.firstOrNull { it.carro == carro }?.paradas?.getOrNull(de) ?: return null
+        if (para == carro || base.rotas.none { it.carro == para }) return null
+        val troca = if (lugar == null) OrdemManual.melhorTroca(p, base, parada, para) else OrdemManual.trocarDeCarro(p, base, parada, para, lugar)
+        troca.solucao?.let { aplicarOrdem(calc, it) }
+        return troca.motivo
+    }
+
     fun voltarAMelhorOrdem() = escolherAlternativa(0)
 
     private fun aplicarOrdem(calc: Calculo, s: Solucao) {
@@ -517,7 +532,7 @@ class Modelo(app: Application) : AndroidViewModel(app) {
             val ordem = t.substringAfter(':').split(',').map { indice[it.toLongOrNull()] ?: return }
             RotaCarro(carro, ordem, Otimizador.custo(p, ordem))
         }
-        if (rotas.flatMap { it.paradas }.sorted() != calc.paradas.indices.toList() || rotas.any { OrdemManual.travaContrariada(p, it.paradas) != null }) return
+        if (!OrdemManual.valida(p, rotas)) return
         aplicarOrdem(calc, Solucao(rotas, rotas.sumOf { it.metros }))
     }
 

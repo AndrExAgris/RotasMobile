@@ -16,7 +16,7 @@ O app não faz navegação curva a curva, não vê trânsito e não calcula pre�
 - **Lugares salvos** e **grupos salvos**: um conjunto de paradas, com nomes e pessoas, para usar de novo.
 - **Divisão em carros** pela lotação (4 por padrão), com o número de carros calculado e editável, e **modo Entrega** (um carro, sem limite), com a opção de **voltar ao ponto de partida**, que entra na conta da melhor ordem.
 - **Resultado exato** até 15 paradas (programação dinâmica), com as **três melhores soluções** para comparar; acima disso, uma boa aproximação, avisada na tela.
-- **Ordem manual**: segure e arraste uma parada no resultado; o app mostra quantos km aumentam em relação à melhor ordem e tem um botão para voltar a ela.
+- **Ordem manual**: segure e arraste uma parada no resultado, no mesmo carro ou para outro; o app mostra quantos km aumentam em relação à melhor ordem e tem um botão para voltar a ela.
 - **Abrir no Google Maps** com as paradas na ordem, em partes quando passam do limite do Google Maps, e **abrir no Uber** com partida e paradas.
 - Trajeto de cada carro no mapa, **copiar endereços em ordem** com um botão só, para colar no Uber, e compartilhar o resumo (de todos ou de um carro).
 - **Travas**: num carro, numa posição da ordem ou como última parada, com aviso quando elas se contradizem.

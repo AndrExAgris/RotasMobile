@@ -572,4 +572,89 @@ class OtimizadorTest {
         assertTrue(OrdemManual.travaContrariada(p, listOf(1, 0, 2))!!.contains("posição 1"))
         assertTrue(OrdemManual.travaContrariada(p, listOf(0, 2, 1))!!.contains("como última"))
     }
+
+    @Test
+    fun trocarDeCarroRefazOsDoisCarros() {
+        val p = Problema(reta(listOf(-1000.0, -2000.0, 1000.0, 2000.0)), IntArray(4) { 1 }, 2, 3)
+        val s = Solucao(listOf(RotaCarro(1, listOf(0, 1), 2000.0), RotaCarro(2, listOf(2, 3), 2000.0)), 4000.0)
+        val t = OrdemManual.trocarDeCarro(p, s, parada = 1, para = 2, lugar = 1)
+        assertEquals(null, t.motivo); assertEquals(listOf(listOf(0), listOf(2, 1, 3)), t.solucao!!.rotas.map { it.paradas })
+        conferirSolucao(p, t.solucao); assertEquals(1000.0 + 1000 + 3000 + 4000, t.solucao.metros, 1e-6)
+        // a solução de antes não muda, e desfazer a troca volta a ela
+        assertEquals(listOf(0, 1), s.rotas[0].paradas)
+        assertEquals(s, OrdemManual.trocarDeCarro(p, t.solucao, 1, 1, 1).solucao)
+    }
+
+    @Test
+    fun trocarDeCarroDizPorQueNaoDa() {
+        val nomes = listOf("Ana", "Bia", "Caio", "Duda")
+        fun p(lotacao: Int = 9, pessoas: IntArray = IntArray(4) { 1 }, travas: IntArray = IntArray(4), ultimas: BooleanArray = BooleanArray(4), posicoes: IntArray = IntArray(4)) =
+            Problema(reta(listOf(1000.0, 2000.0, 3000.0, 4000.0)), pessoas, 2, lotacao, travas, ultimas, posicoes = posicoes, nomes = nomes)
+        val s = Solucao(listOf(RotaCarro(1, listOf(0, 1), 2000.0), RotaCarro(2, listOf(2, 3), 4000.0)), 6000.0)
+        fun motivo(p: Problema, parada: Int = 0, lugar: Int = 0, de: Solucao = s) = OrdemManual.trocarDeCarro(p, de, parada, 2, lugar).also { assertTrue((it.solucao == null) != (it.motivo == null)) }.motivo.orEmpty()
+        assertEquals("", motivo(p()))
+        assertEquals("Não cabe no carro 2: ele está cheio.", motivo(p(lotacao = 2)))
+        assertEquals("Não cabe no carro 2: sobra 1 lugar e a parada tem 2 pessoas.", motivo(p(lotacao = 3, pessoas = intArrayOf(2, 1, 1, 1))))
+        assertEquals("Não cabe no carro 2: sobram 2 lugares e a parada tem 3 pessoas.", motivo(p(lotacao = 4, pessoas = intArrayOf(3, 1, 1, 1))))
+        assertTrue(motivo(p(travas = intArrayOf(1, 0, 0, 0))).contains("\"Ana\" está travada no carro 1"))
+        assertTrue("a que fica perde a posição", motivo(p(posicoes = intArrayOf(0, 2, 0, 0))).contains("\"Bia\" está travada na posição 2"))
+        assertTrue("a de lá perde a posição", motivo(p(posicoes = intArrayOf(0, 0, 1, 0))).contains("\"Caio\" está travada na posição 1"))
+        assertEquals("", motivo(p(posicoes = intArrayOf(0, 0, 1, 0)), lugar = 1))
+        assertTrue(motivo(p(ultimas = booleanArrayOf(false, false, false, true)), lugar = 2).contains("\"Duda\" está travada como última"))
+        val sozinha = Solucao(listOf(RotaCarro(1, listOf(0), 1000.0), RotaCarro(2, listOf(1, 2, 3), 4000.0)), 5000.0)
+        assertTrue(motivo(p(), de = sozinha).contains("O carro 1 ficaria sem nenhuma parada"))
+    }
+
+    /**
+     * Força bruta da troca: monta todas as divisões possíveis e fica com as que são a solução de antes com uma parada em
+     * outro carro. A troca tem que aceitar exatamente essas, com o mesmo total, e a melhor tem que ser a menor delas.
+     */
+    @Test
+    fun trocaDeCarroIgualAForcaBruta() {
+        val rnd = Random(77); var aceitas = 0; var recusadas = 0
+        repeat(150) { t ->
+            val n = 4 + rnd.nextInt(3); val k = 2 + rnd.nextInt(2)
+            val destino = t % 3 == 1
+            val p = Problema(
+                matrizAleatoria(n, rnd), IntArray(n) { 1 + rnd.nextInt(2) }, k, 4 + rnd.nextInt(2),
+                IntArray(n) { if (rnd.nextInt(8) == 0) 1 + rnd.nextInt(k) else 0 }, BooleanArray(n) { !destino && rnd.nextInt(9) == 0 },
+                destino, IntArray(n) { if (rnd.nextInt(9) == 0) 1 + rnd.nextInt(2) else 0 }, volta = t % 3 == 2,
+            )
+            val s = try { Otimizador.resolver(p).solucoes.last() } catch (e: ProblemaInvalido) { return@repeat }
+            assertTrue("toda solução calculada é válida", OrdemManual.valida(p, s.rotas))
+            val otimo = Otimizador.exato(p)[0].metros
+            // todas as divisões válidas, pela conferência dos testes, que não usa a OrdemManual
+            val validas = HashMap<List<List<Int>>, Double>()
+            fun dividir(i: Int, carros: List<List<Int>>) {
+                if (i == n) {
+                    val rotas = carros.mapIndexed { c, r -> RotaCarro(c + 1, r, somaDoCaminho(p, r)) }
+                    if (carros.none { it.isEmpty() } && runCatching { conferirSolucao(p, Solucao(rotas, rotas.sumOf { it.metros })) }.isSuccess) validas[carros] = rotas.sumOf { it.metros }
+                    return
+                }
+                for (c in carros.indices) for (j in 0..carros[c].size) dividir(i + 1, carros.mapIndexed { x, r -> if (x == c) r.toMutableList().apply { add(j, i) } else r })
+            }
+            dividir(0, List(k) { emptyList() })
+            val antes = s.rotas.sortedBy { it.carro }.map { it.paradas }
+            for (parada in 0 until n) for (para in 1..k) {
+                val origem = antes.indexOfFirst { parada in it }
+                if (origem == para - 1) continue
+                val esperadas = validas.filterKeys { d -> parada in d[para - 1] && d.map { it - parada } == antes.map { it - parada } }
+                val feitas = (0..antes[para - 1].size).mapNotNull { OrdemManual.trocarDeCarro(p, s, parada, para, it).solucao }
+                    .associate { x -> conferirSolucao(p, x); assertTrue(OrdemManual.valida(p, x.rotas)); x.rotas.sortedBy { it.carro }.map { it.paradas } to x.metros }
+                assertEquals("caso $t, parada $parada para o carro $para", esperadas.keys, feitas.keys)
+                for ((d, m) in esperadas) { assertEquals(m, feitas[d]!!, 1e-6); assertTrue(m >= otimo - 1e-3) }
+                val melhor = OrdemManual.melhorTroca(p, s, parada, para)
+                if (esperadas.isEmpty()) { assertTrue(melhor.motivo != null); recusadas++ } else { assertEquals(esperadas.values.min(), melhor.solucao!!.metros, 1e-6); aceitas++ }
+            }
+        }
+        println("Troca de carro contra a força bruta: $aceitas trocas possíveis e $recusadas recusadas")
+        assertTrue(aceitas > 200 && recusadas > 50)
+    }
+
+    /** A soma feita direto na matriz, sem o Otimizador. */
+    private fun somaDoCaminho(p: Problema, r: List<Int>): Double {
+        val nos = r.map { it + 1 }
+        val todos = if (p.destino) nos + 0 else listOf(0) + nos + if (p.volta) listOf(0) else emptyList()
+        return todos.zipWithNext().sumOf { (a, b) -> p.d[a][b] }
+    }
 }

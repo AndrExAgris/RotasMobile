@@ -173,6 +173,85 @@ class RotaTest : BaseTelas() {
         esperarTexto("travada"); assertEquals("", ajustes.ordemManual)
     }
 
+    /** Dois carros com duas paradas cada, em lados opostos da partida. */
+    private fun doisCarros(lugares: Int = 3, extra: (Parada) -> Parada = { it }) {
+        prepararCidade(); ajustes.modo = "partida"; ajustes.lotacao = lugares; ajustes.carros = 2
+        gravar(listOf(parada(-1, "Escola", 0.0, 0.0), parada(0, "Oeste 1", -400.0, 0.0), parada(1, "Oeste 2", -900.0, 100.0), parada(2, "Leste 1", 400.0, 0.0), parada(3, "Leste 2", 900.0, 100.0)).map(extra))
+        abrir(); calcular()
+    }
+    private fun carrosGravados() = ajustes.ordemManual.split(';').filter { it.isNotEmpty() }.associate { t ->
+        t.substringBefore(':').toInt() to t.substringAfter(':').split(',').map { id -> paradas().first { it.id == id.toLong() }.nome }
+    }
+    private fun linhas() = tela.onAllNodes(SemanticsMatcher("parada") { it.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { a -> a.label.startsWith("Levar") } })
+    private fun acao(linha: Int, nome: String) =
+        tela.runOnUiThread { linhas()[linha].fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == nome }.action() }
+
+    @Test fun arrastarParaOutroCarro() {
+        doisCarros(); tocarAcao("Abrir", parte = true); esperar("as quatro") { linhas().fetchSemanticsNodes(false).size == 4 }
+        // com o item na mão a lista confere a cada quadro se precisa rolar: a tela só fica parada com o relógio na mão
+        // pelo nome, e não pela posição: o cartão de onde a parada sai passa por cima e muda a ordem dos elementos
+        val nomes = linhas().fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.Text][1].text }
+        fun linha(k: Int) = tela.onNode(androidx.compose.ui.test.hasText(nomes[k]) and SemanticsMatcher("parada") { SemanticsActions.CustomActions in it.config })
+        val item = linha(0); tela.mainClock.autoAdvance = false
+        fun quadros(n: Int) = repeat(n) { tela.mainClock.advanceTimeByFrame() }
+        fun meio(k: Int) = linha(k).fetchSemanticsNode().let { it.positionInWindow.y + it.size.height / 2f }
+        fun descer(dy: Float) = repeat(6) { item.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, dy / 6), 40) }; quadros(1) }
+        val antes = meio(3)
+        item.performTouchInput { down(center) }; tela.mainClock.advanceTimeBy(700)
+        val rodape = tela.onNode(androidx.compose.ui.test.hasText("Copiar carro 1", substring = true)).fetchSemanticsNode().positionInWindow.y
+        descer(rodape - 60 - meio(0)); quadros(90)
+        assertTrue("a lista rolou sozinha na beirada: $antes, ${meio(3)}", meio(3) < antes - 100)
+        descer(meio(3) - 12 - meio(0)); quadros(3); foto("60-arrastando-para-outro-carro")
+        item.performTouchInput { up() }; tela.mainClock.autoAdvance = true
+        esperarTexto("Sua ordem"); esperar("gravou") { carrosGravados().size == 2 }; foto("61-trocou-de-carro")
+        // depois de soltar, o espaço aberto no outro carro fecha: as paradas ficam encostadas
+        val (a, b, d) = listOf(2, 0, 3).map { linha(it).fetchSemanticsNode() }
+        assertEquals(a.positionInWindow.y + a.size.height, b.positionInWindow.y, 1f); assertEquals(b.positionInWindow.y + b.size.height, d.positionInWindow.y, 1f)
+        val c = carrosGravados()
+        assertEquals("$c", 1, c[1]!!.size); assertEquals("$c", 3, c[2]!!.size)
+        assertTrue("entrou antes da última: $c", c[1]!!.single() == nomes[1] && c[2] == listOf(nomes[2], nomes[0], nomes[3]))
+        tocar("Voltar à melhor ordem"); esperar("voltou") { ajustes.ordemManual == "" }
+    }
+
+    @Test fun trocaDeCarroPeloLeitorDeTela() {
+        doisCarros(); acao(0, "Levar para o carro 2"); esperar("gravou") { carrosGravados()[2]?.size == 3 }
+        // a que sobrou não pode sair: o carro ficaria vazio
+        val antes = ajustes.ordemManual
+        acao(0, "Levar para o carro 2"); esperarTexto("ficaria sem nenhuma parada"); assertEquals(antes, ajustes.ordemManual)
+    }
+
+    @Test fun trocaDeCarroNaoPassaDaLotacao() {
+        doisCarros(lugares = 2); acao(0, "Levar para o carro 2"); esperarTexto("ele está cheio"); assertEquals("", ajustes.ordemManual)
+    }
+
+    @Test fun trocaDeCarroRespeitaATrava() {
+        doisCarros { if (it.nome == "Oeste 1" || it.nome == "Oeste 2") it.copy(trava = 1) else it }
+        acao(0, "Levar para o carro 2"); esperarTexto("travada no carro 1"); assertEquals("", ajustes.ordemManual)
+    }
+
+    @Test fun trocaDeCarroVoltaDepoisDeFechar() {
+        prepararCidade(); ajustes.modo = "partida"; ajustes.lotacao = 3; ajustes.carros = 2
+        gravar(listOf(parada(-1, "Escola", 0.0, 0.0), parada(0, "A", -400.0, 0.0), parada(1, "B", -900.0, 100.0), parada(2, "C", 400.0, 0.0), parada(3, "D", 900.0, 100.0)))
+        val ids = paradas().filter { !it.partida }.map { it.id }
+        ajustes.resultadoEm = System.currentTimeMillis() - 60_000
+        ajustes.ordemManual = "1:${ids[0]};2:${ids[2]},${ids[1]},${ids[3]}"
+        abrir(); esperarTexto("Sua ordem"); assertEquals(listOf("C", "B", "D"), carrosGravados()[2])
+    }
+
+    @Test fun trocaGravadaQueNaoCabeMaisEIgnorada() {
+        prepararCidade(); ajustes.modo = "partida"; ajustes.lotacao = 2; ajustes.carros = 2
+        gravar(listOf(parada(-1, "Escola", 0.0, 0.0), parada(0, "A", -400.0, 0.0), parada(1, "B", -900.0, 100.0), parada(2, "C", 400.0, 0.0), parada(3, "D", 900.0, 100.0)))
+        val ids = paradas().filter { !it.partida }.map { it.id }
+        ajustes.resultadoEm = System.currentTimeMillis() - 60_000
+        ajustes.ordemManual = "1:${ids[0]};2:${ids[2]},${ids[1]},${ids[3]}"
+        abrir(); esperarTexto("Distância total"); assertTrue(!existe("Sua ordem"))
+    }
+
+    @Test fun lugarDeEntradaNoOutroCarro() {
+        val h = intArrayOf(100, 60, 100)
+        assertEquals(listOf(0, 0, 1, 1, 2, 2, 3, 3), listOf(-500f, 49f, 51f, 129f, 131f, 209f, 211f, 900f).map { io.github.andrexagris.rotas.ui.lugarDeEntrada(h, it) })
+    }
+
     @Test fun destinoDoArrasto() {
         val h = intArrayOf(100, 60, 100, 100)
         assertEquals(0, destinoDoArrasto(h, 0, 0f)); assertEquals(1, destinoDoArrasto(h, 0, 40f)); assertEquals(3, destinoDoArrasto(h, 0, 260f))
