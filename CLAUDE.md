@@ -1,6 +1,6 @@
 # RotasMobile (app Rotas)
 
-App Android (Kotlin, Jetpack Compose, Room). O plano está em `PLANO.md` e o que ficou para depois em `PENDENCIAS.md`.
+App Android (Kotlin, Jetpack Compose, Room). O que ficou para depois está em `PENDENCIAS.md`.
 
 ## Antes de qualquer tarefa: versão do Open Design
 
@@ -20,6 +20,7 @@ No início de qualquer tarefa, antes do que foi pedido:
 - Servidores do mapa: `rede/Rede.kt` (`SERVIDORES`), o principal e a reserva, com as políticas de uso de cada um. Uma consulta por cidade, com User-Agent que identifica o app.
 - Banco: versão 3. Toda mudança de tabela precisa de migração em `dados/Banco.kt` e de caso novo no `MigracaoTest`. O backup está na versão 2, e os da versão 1 precisam continuar abrindo (`BackupTest`).
 - Testes de tela sem emulador (Robolectric): `./gradlew :app:testDebugUnitTest`; com `-Pfotos=/pasta`, grava uma imagem de cada tela.
+- Medição com uma cidade real: `./gradlew :nucleo:test --tests '*CidadeRealTest*' -Drotas.cidade=/arquivo.json [-Drotas.saida=/arquivo.rotas]`.
 - Notas da versão: `notas/vX.Y.Z.md`, usadas no texto do release.
 - Release: enviar uma tag `vX.Y.Z` gera o APK assinado no GitHub Actions (`.github/workflows/release.yml`). Suba `versionCode` e `versionName` em `app/build.gradle.kts` antes.
 - Chave de assinatura (temporária, fase de testes): `~/ChavesApps/RotasMobile/`, nunca no repositório.
