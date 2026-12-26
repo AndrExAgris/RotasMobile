@@ -65,7 +65,7 @@ Ponto de volta: tag local `antes-rodada-dez-2026` (e566e2d, versão 0.3.0). Open
 - [x] Colar lista de endereços
 - [x] Preparo em segundo plano e servidor reserva
 - [x] Rodadas 1 a 5 (detalhes abaixo)
-- [ ] Entrega 0.4.0
+- [x] Entrega 0.4.0
 
 ## Rodadas de autocrítica
 
@@ -117,3 +117,7 @@ Medido no servidor, com outros programas rodando (serve para comparar, não é o
 - README, CLAUDE.md, PLANO.md, PENDENCIAS.md, notas da versão e tela Sobre relidos: servidores com os links das políticas, o que sai do celular e quando.
 - Sem travessão nos textos; lint sem erros.
 - Um teste falhava às vezes ao encerrar (o banco era fechado com uma leitura ainda terminando): corrigido no encerramento dos testes, sem mudança no app.
+
+## Entrega 0.4.0
+
+Versão 0.4.0 (versionCode 5). 162 testes passando e 1 pulado (68 do núcleo, sendo o pulado um que só roda com o arquivo de uma cidade real; 95 do app), lint sem erros, APK de release montado. Falta só o que depende do celular: Google Maps e Uber de verdade, notificação com a tela apagada e o arrastar com o dedo.
