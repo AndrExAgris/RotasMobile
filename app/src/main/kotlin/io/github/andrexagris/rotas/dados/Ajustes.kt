@@ -29,6 +29,11 @@ class Ajustes(contexto: Context) {
         get() = sp.getString("modo", null) ?: if (sp.getBoolean("entrega", false)) "entrega" else "partida"
         set(v) = sp.edit().putString("modo", v).apply()
 
+    /** Entrega: voltar ao ponto de partida no fim. */
+    var voltar: Boolean
+        get() = sp.getBoolean("voltar", false)
+        set(v) = sp.edit().putBoolean("voltar", v).apply()
+
     /** Resultado na tela quando o app saiu: hora do cálculo (0 = nenhum), alternativa e o que já foi copiado. */
     var resultadoEm: Long
         get() = sp.getLong("resultadoEm", 0)
@@ -40,14 +45,25 @@ class Ajustes(contexto: Context) {
         get() = sp.getStringSet("copiadas", null).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         set(v) = sp.edit().putStringSet("copiadas", v.map { "$it" }.toSet()).apply()
 
+    /** Ordem mudada à mão no resultado: "carro:parada,parada;carro:parada" (vazio = nenhuma). */
+    var ordemManual: String
+        get() = sp.getString("ordemManual", null).orEmpty()
+        set(v) = sp.edit().putString("ordemManual", v).apply()
+
+    /** Pedido da cidade em preparo (JSON), para avisar se o Android fechar o app no meio; vazio = nenhum. */
+    var preparoPendente: String
+        get() = sp.getString("preparoPendente", null).orEmpty()
+        set(v) = sp.edit().putString("preparoPendente", v).apply()
+
     val escolheuModo get() = sp.contains("modo") || sp.contains("entrega")
 
-    fun exportar(): Map<String, Any> = mapOf("lotacaoPadrao" to lotacaoPadrao, "lotacao" to lotacao, "carros" to carros, "modo" to modo)
+    fun exportar(): Map<String, Any> = mapOf("lotacaoPadrao" to lotacaoPadrao, "lotacao" to lotacao, "carros" to carros, "modo" to modo, "voltar" to voltar)
 
     fun importar(m: Map<String, Any?>) {
         (m["lotacaoPadrao"] as? Number)?.let { lotacaoPadrao = it.toInt().coerceIn(1, 20) }
         (m["lotacao"] as? Number)?.let { lotacao = it.toInt().coerceIn(0, 20) }
         (m["carros"] as? Number)?.let { carros = it.toInt().coerceIn(0, 40) }
+        (m["voltar"] as? Boolean)?.let { voltar = it }
         (m["modo"] as? String)?.takeIf { it in setOf("partida", "destino", "entrega") }?.let { modo = it }
             ?: (m["entrega"] as? Boolean)?.let { modo = if (it) "entrega" else "partida" }
     }

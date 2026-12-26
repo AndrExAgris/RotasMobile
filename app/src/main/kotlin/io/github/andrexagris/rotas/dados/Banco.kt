@@ -5,10 +5,12 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Relation
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
@@ -58,15 +60,68 @@ data class Parada(
     val trava: Int = 0,
     /** true = o carro que tiver esta parada termina nela */
     @ColumnInfo(defaultValue = "0") val ultima: Boolean = false,
+    /** 0 = livre; k = travada como a k-ésima parada do carro em que estiver */
+    @ColumnInfo(defaultValue = "0") val posicao: Int = 0,
 ) {
     val partida get() = ordem < 0
     /** Nome para mostrar: o nome dado, ou o endereço. */
     val titulo get() = nome.ifBlank { endereco }
 }
 
+/** Um conjunto de paradas guardado para usar de novo. */
+@Entity(tableName = "grupo")
+data class Grupo(@PrimaryKey(autoGenerate = true) val id: Long = 0, val nome: String)
+
+@Entity(tableName = "parada_grupo")
+data class ParadaGrupo(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val grupoId: Long,
+    val ordem: Int,
+    val nome: String,
+    val lat: Double,
+    val lon: Double,
+    val endereco: String,
+    val pessoas: Int = 1,
+) {
+    val titulo get() = nome.ifBlank { endereco }
+}
+
+/** O grupo com as paradas dele. */
+data class GrupoSalvo(@Embedded val grupo: Grupo, @Relation(parentColumn = "id", entityColumn = "grupoId") val soltas: List<ParadaGrupo>) {
+    val nome get() = grupo.nome
+    val paradas get() = soltas.sortedBy { it.ordem }
+    val pessoas get() = soltas.sumOf { it.pessoas }
+
+    /** As mesmas paradas, sem olhar os números do banco. */
+    fun mesmoConteudo(o: GrupoSalvo) = nome == o.nome && paradas.map { it.copy(id = 0, grupoId = 0) } == o.paradas.map { it.copy(id = 0, grupoId = 0) }
+}
+
+@Dao
+interface GrupoDao {
+    @Transaction @Query("SELECT * FROM grupo ORDER BY nome COLLATE NOCASE") fun todos(): Flow<List<GrupoSalvo>>
+    @Transaction @Query("SELECT * FROM grupo ORDER BY nome COLLATE NOCASE") suspend fun lista(): List<GrupoSalvo>
+    @Insert suspend fun inserirGrupo(g: Grupo): Long
+    @Insert suspend fun inserirParadas(p: List<ParadaGrupo>)
+    @Update suspend fun atualizar(g: Grupo)
+    @Query("DELETE FROM grupo WHERE id = :id") suspend fun apagarGrupo(id: Long)
+    @Query("DELETE FROM parada_grupo WHERE grupoId = :id") suspend fun apagarParadas(id: Long)
+
+    /** Grava um grupo novo; com [substituir], troca as paradas de um que já existe. */
+    @Transaction
+    suspend fun gravar(nome: String, paradas: List<ParadaGrupo>, substituir: Long? = null) {
+        if (substituir != null) { atualizar(Grupo(substituir, nome)); apagarParadas(substituir) }
+        val id = substituir ?: inserirGrupo(Grupo(nome = nome))
+        inserirParadas(paradas.mapIndexed { i, p -> p.copy(id = 0, grupoId = id, ordem = i) })
+    }
+
+    @Transaction
+    suspend fun apagar(id: Long) { apagarParadas(id); apagarGrupo(id) }
+}
+
 @Dao
 interface CidadeDao {
     @Query("SELECT * FROM cidade ORDER BY nome") fun todas(): Flow<List<CidadeSalva>>
+    @Query("SELECT * FROM cidade") suspend fun lista(): List<CidadeSalva>
     @Query("SELECT * FROM cidade WHERE id = :id") suspend fun porId(id: Long): CidadeSalva?
     @Insert suspend fun inserir(c: CidadeSalva): Long
     @Update suspend fun atualizar(c: CidadeSalva)
@@ -101,11 +156,12 @@ interface ParadaDao {
     suspend fun substituir(lista: List<Parada>) { limparTudo(); lista.forEach { inserir(it) } }
 }
 
-@Database(entities = [CidadeSalva::class, Lugar::class, Parada::class], version = 2, exportSchema = false)
+@Database(entities = [CidadeSalva::class, Lugar::class, Parada::class, Grupo::class, ParadaGrupo::class], version = 3, exportSchema = false)
 abstract class Banco : RoomDatabase() {
     abstract fun cidades(): CidadeDao
     abstract fun lugares(): LugarDao
     abstract fun paradas(): ParadaDao
+    abstract fun grupos(): GrupoDao
 
     companion object {
         /** Versão 2: trava como última parada. */
@@ -115,10 +171,22 @@ abstract class Banco : RoomDatabase() {
             }
         }
 
+        /** Versão 3: trava de posição e grupos salvos. */
+        val DE_2_PARA_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE parada ADD COLUMN posicao INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `grupo` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `nome` TEXT NOT NULL)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `parada_grupo` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `grupoId` INTEGER NOT NULL, `ordem` INTEGER NOT NULL, " +
+                        "`nome` TEXT NOT NULL, `lat` REAL NOT NULL, `lon` REAL NOT NULL, `endereco` TEXT NOT NULL, `pessoas` INTEGER NOT NULL)",
+                )
+            }
+        }
+
         @Volatile private var instancia: Banco? = null
         fun de(contexto: Context): Banco = instancia ?: synchronized(this) {
             instancia ?: Room.databaseBuilder(contexto.applicationContext, Banco::class.java, "rotas.db")
-                .addMigrations(DE_1_PARA_2).build().also { instancia = it }
+                .addMigrations(DE_1_PARA_2, DE_2_PARA_3).build().also { instancia = it }
         }
     }
 }
